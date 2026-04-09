@@ -1,65 +1,341 @@
-import Image from "next/image";
+'use client';
+import { useState } from 'react';
+
+type Buyer = {
+  name: string;
+  email: string;
+  status: string;
+};
+
+type CIM = Record<string, string>;
 
 export default function Home() {
+  const [step, setStep] = useState(0);
+  const [transcript, setTranscript] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [cim, setCim] = useState<CIM>({
+    company: '',
+    dealType: '',
+    revenue: '',
+    ebitda: '',
+    summary: '',
+    highlights: '',
+  });
+  const [buyers, setBuyers] = useState<Buyer[]>([]);
+  const [buyerName, setBuyerName] = useState('');
+  const [buyerEmail, setBuyerEmail] = useState('');
+
+  const steps = ['Transcript', 'Teaser CIM', 'Go to Market', 'NDA Tracking', 'Summary'];
+
+  const mockGenerate = () => {
+    if (!transcript.trim()) return;
+    setGenerating(true);
+    setTimeout(() => {
+      setCim({
+        company: 'Acme Manufacturing Co.',
+        dealType: 'Full Acquisition',
+        revenue: '$42M',
+        ebitda: '$7.8M',
+        summary: 'Acme Manufacturing Co. is a leading provider of precision-engineered components serving aerospace and defense markets. Founded in 1998, the company has grown to $42M in revenue with consistent 18% EBITDA margins. The business benefits from long-term contracts with blue-chip customers and significant barriers to entry.',
+        highlights: '• Strong recurring revenue base (85% contract renewal rate)\n• Proprietary manufacturing processes with 12 active patents\n• Experienced management team with avg. 15 years tenure\n• Significant runway for geographic expansion',
+      });
+      setGenerating(false);
+      setStep(1);
+    }, 2500);
+  };
+
+  const addBuyer = () => {
+    if (!buyerName || !buyerEmail) return;
+    setBuyers((prev) => [...prev, { name: buyerName, email: buyerEmail, status: 'pending' }]);
+    setBuyerName('');
+    setBuyerEmail('');
+  };
+
+  const setStatus = (i: number, status: string) => {
+    setBuyers((prev) => prev.map((b, idx) => idx === i ? { ...b, status } : b));
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main style={{ minHeight: '100vh', background: '#f4f6f9', fontFamily: "'Segoe UI', sans-serif" }}>
+
+      {/* Top nav */}
+      <div style={{ background: '#0f2548', padding: '0 2rem', display: 'flex', alignItems: 'center', height: 56, gap: 12 }}>
+        <img src="/logo.png" alt="Ardent Advisory Group" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'contain' }} />
+        <span style={{ color: '#fff', fontWeight: 600, fontSize: 15, letterSpacing: 0.3 }}>Ardent Advisory Group</span>
+        <span style={{ color: '#6b8cba', fontSize: 13, marginLeft: 4 }}>/ CIM Pipeline</span>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#2a5298', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#fff', fontWeight: 600 }}>E</div>
+          <span style={{ color: '#a0b4cc', fontSize: 12 }}>Ethan</span>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+      </div>
+
+      <div style={{ maxWidth: 820, margin: '0 auto', padding: '2rem 1rem' }}>
+
+        {/* Page title */}
+        <div style={{ marginBottom: '1.5rem' }}>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f2548', margin: 0 }}>New Deal</h1>
+          <p style={{ fontSize: 13, color: '#6b7280', margin: '4px 0 0' }}>Follow the steps below to generate and distribute your CIM.</p>
+        </div>
+
+        {/* Pipeline steps */}
+        <div style={{ display: 'flex', gap: 4, marginBottom: '1.75rem', alignItems: 'flex-end' }}>
+          {steps.map((s, i) => {
+            const active = i === step;
+            const done = i < step;
+            return (
+              <div key={i} onClick={() => setStep(i)} style={{
+                flex: 1, textAlign: 'center',
+                padding: active ? '18px 6px 14px' : '10px 6px 10px',
+                cursor: 'pointer',
+                fontSize: active ? 13 : 11,
+                fontWeight: active ? 700 : 400,
+                background: active ? '#0f2548' : done ? '#f0f7ee' : '#fff',
+                color: active ? '#fff' : done ? '#27500a' : '#6b7280',
+                borderRadius: '8px 8px 0 0',
+                border: `1px solid ${active ? '#0f2548' : '#e5e7eb'}`,
+                borderBottom: active ? 'none' : '1px solid #e5e7eb',
+                boxShadow: active ? '0 -3px 10px rgba(15,37,72,0.15)' : 'none',
+                transition: 'all 0.2s',
+                userSelect: 'none',
+              }}>
+                <div style={{ fontSize: active ? 22 : 15, marginBottom: 4, transition: 'font-size 0.2s' }}>
+                  {done ? '✓' : ['📄', '📝', '📤', '🤝', '📊'][i]}
+                </div>
+                {s}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Step 0 - Transcript */}
+        {step === 0 && (
+          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📄</div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Upload Transcript</div>
+                <div style={{ fontSize: 12, color: '#6b7280' }}>Paste or upload your call or meeting transcript</div>
+              </div>
+            </div>
+            <textarea
+              value={transcript}
+              onChange={e => setTranscript(e.target.value)}
+              style={{ width: '100%', height: 220, fontSize: 13, padding: '12px', borderRadius: 8, border: '1px solid #e5e7eb', resize: 'vertical', lineHeight: 1.6, color: '#374151', outline: 'none', background: '#fafafa' }}
+              placeholder="Paste your meeting or call transcript here...&#10;&#10;Example: 'We discussed the sale of Acme Manufacturing. Revenue is $42M, EBITDA $7.8M...'"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '1rem' }}>
+              <div style={{ fontSize: 12, color: '#9ca3af' }}>
+                {transcript.length > 0 ? `${transcript.length} characters` : 'No transcript yet'}
+              </div>
+              <button
+                onClick={mockGenerate}
+                disabled={!transcript.trim() || generating}
+                style={{
+                  background: transcript.trim() ? '#0f2548' : '#d1d5db', color: '#fff', border: 'none', borderRadius: 8,
+                  padding: '10px 22px', fontSize: 13, cursor: transcript.trim() ? 'pointer' : 'not-allowed', fontWeight: 600,
+                  display: 'flex', alignItems: 'center', gap: 8, transition: 'background 0.2s'
+                }}>
+                {generating ? (
+                  <>
+                    <span style={{ width: 14, height: 14, border: '2px solid #ffffff44', borderTop: '2px solid #fff', borderRadius: '50%', display: 'inline-block', animation: 'spin 0.8s linear infinite' }}></span>
+                    Generating CIM...
+                  </>
+                ) : 'Generate Teaser CIM →'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 1 - Teaser CIM */}
+        {step === 1 && (
+          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📝</div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Teaser CIM</div>
+                  <div style={{ fontSize: 12, color: '#6b7280' }}>Review and edit before sending to market</div>
+                </div>
+              </div>
+              <span style={{ fontSize: 11, background: '#e6f1fb', color: '#185fa5', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>AI Draft</span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+              {[['Company name', 'company'], ['Deal type', 'dealType'], ['Revenue (TTM)', 'revenue'], ['EBITDA', 'ebitda']].map(([label, key]) => (
+                <div key={key} style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
+                  <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</div>
+                  <input value={cim[key]} onChange={e => setCim({ ...cim, [key]: e.target.value })}
+                    style={{ width: '100%', fontSize: 14, border: 'none', background: 'transparent', fontWeight: 600, outline: 'none', color: '#0f2548' }} />
+                </div>
+              ))}
+            </div>
+
+            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb', marginBottom: 10 }}>
+              <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Executive summary</div>
+              <textarea value={cim.summary} onChange={e => setCim({ ...cim, summary: e.target.value })}
+                style={{ width: '100%', fontSize: 13, border: 'none', background: 'transparent', resize: 'vertical', height: 90, outline: 'none', lineHeight: 1.6, color: '#374151' }} />
+            </div>
+
+            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb', marginBottom: '1.25rem' }}>
+              <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Investment highlights</div>
+              <textarea value={cim.highlights} onChange={e => setCim({ ...cim, highlights: e.target.value })}
+                style={{ width: '100%', fontSize: 13, border: 'none', background: 'transparent', resize: 'vertical', height: 90, outline: 'none', lineHeight: 1.6, color: '#374151' }} />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <button onClick={() => setStep(0)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
+              <button onClick={() => setStep(2)} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Go to Market →</button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2 - Go to Market */}
+        {step === 2 && (
+          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📤</div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Go to Market</div>
+                <div style={{ fontSize: 12, color: '#6b7280' }}>Add buyers to receive the teaser outreach email</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12, minHeight: 40 }}>
+              {buyers.length === 0 && <div style={{ fontSize: 12, color: '#9ca3af', padding: '8px 0' }}>No buyers added yet.</div>}
+              {buyers.map((b, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
+                  <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#0f2548', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: '#0f2548' }}>{b.name}</div>
+                    <div style={{ fontSize: 11, color: '#6b7280' }}>{b.email}</div>
+                  </div>
+                  <span style={{ fontSize: 11, background: '#fef3c7', color: '#92400e', padding: '3px 8px', borderRadius: 20 }}>Pending</span>
+                  <button onClick={() => setBuyers(buyers.filter((_, j) => j !== i))} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#9ca3af', fontSize: 16, lineHeight: 1 }}>✕</button>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: '1.25rem' }}>
+              <input value={buyerName} onChange={e => setBuyerName(e.target.value)} placeholder="Buyer name"
+                style={{ flex: 1, fontSize: 13, padding: '9px 12px', borderRadius: 8, border: '1px solid #e5e7eb', outline: 'none', background: '#fafafa' }} />
+              <input value={buyerEmail} onChange={e => setBuyerEmail(e.target.value)} placeholder="Email address" onKeyDown={e => e.key === 'Enter' && addBuyer()}
+                style={{ flex: 1.5, fontSize: 13, padding: '9px 12px', borderRadius: 8, border: '1px solid #e5e7eb', outline: 'none', background: '#fafafa' }} />
+              <button onClick={addBuyer} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}>+ Add</button>
+            </div>
+
+            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 14px', border: '1px solid #e5e7eb', marginBottom: '1.25rem' }}>
+              <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>Outreach email preview</div>
+              <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.7 }}>
+                <strong>Subject:</strong> Confidential — Acquisition Opportunity: {cim.company || 'Target Company'}<br /><br />
+                Dear [Buyer Name],<br /><br />
+                Ardent Advisory Group is pleased to present a compelling acquisition opportunity. The target is generating <strong>{cim.revenue || '[Revenue]'}</strong> in revenue with <strong>{cim.ebitda || '[EBITDA]'}</strong> EBITDA.<br /><br />
+                Please reply to indicate your interest and we will follow up with an NDA.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <button onClick={() => setStep(1)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
+              <button onClick={() => setStep(3)} disabled={buyers.length === 0}
+                style={{ background: buyers.length > 0 ? '#0f2548' : '#d1d5db', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: buyers.length > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+                Send Outreach ({buyers.length}) →
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 3 - NDA Tracking */}
+        {step === 3 && (
+          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🤝</div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>NDA & Response Tracking</div>
+                <div style={{ fontSize: 12, color: '#6b7280' }}>Mark each buyer's response to trigger the next action</div>
+              </div>
+            </div>
+
+            <div style={{ background: '#f0f7ee', border: '1px solid #c6e0b4', borderRadius: 8, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#27500a', lineHeight: 1.6 }}>
+              <strong>Agent logic:</strong> NDA signed → full CIM delivered automatically · Declined → thank-you email sent automatically
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: '1.25rem' }}>
+              {buyers.length === 0 && <div style={{ fontSize: 12, color: '#9ca3af' }}>No buyers in pipeline.</div>}
+              {buyers.map((b, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 8, padding: '12px 14px', border: '1px solid #e5e7eb' }}>
+                  <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#0f2548', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: '#0f2548' }}>{b.name}</div>
+                    <div style={{ fontSize: 11, color: '#6b7280' }}>{b.email}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button onClick={() => setStatus(i, 'cim_sent')} style={{ fontSize: 11, padding: '6px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${b.status === 'cim_sent' ? '#639922' : '#e5e7eb'}`, background: b.status === 'cim_sent' ? '#eaf3de' : '#fff', color: b.status === 'cim_sent' ? '#27500a' : '#374151', fontWeight: b.status === 'cim_sent' ? 600 : 400 }}>✓ NDA Signed</button>
+                    <button onClick={() => setStatus(i, 'declined')} style={{ fontSize: 11, padding: '6px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${b.status === 'declined' ? '#a32d2d' : '#e5e7eb'}`, background: b.status === 'declined' ? '#fcebeb' : '#fff', color: b.status === 'declined' ? '#791f1f' : '#374151', fontWeight: b.status === 'declined' ? 600 : 400 }}>✕ Declined</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <button onClick={() => setStep(2)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
+              <button onClick={() => setStep(4)} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 4 - Summary */}
+        {step === 4 && (
+          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📊</div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Deal Summary</div>
+                <div style={{ fontSize: 12, color: '#6b7280' }}>{cim.company || 'Deal'} — pipeline overview</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
+              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '14px', textAlign: 'center', border: '1px solid #e5e7eb' }}>
+                <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>Contacted</div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: '#0f2548' }}>{buyers.length}</div>
+              </div>
+              <div style={{ background: '#f0f7ee', borderRadius: 10, padding: '14px', textAlign: 'center', border: '1px solid #c6e0b4' }}>
+                <div style={{ fontSize: 11, color: '#3b6d11', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>CIMs Sent</div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: '#27500a' }}>{buyers.filter(b => b.status === 'cim_sent').length}</div>
+              </div>
+              <div style={{ background: '#fef2f2', borderRadius: 10, padding: '14px', textAlign: 'center', border: '1px solid #fca5a5' }}>
+                <div style={{ fontSize: 11, color: '#a32d2d', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>Passed</div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: '#791f1f' }}>{buyers.filter(b => b.status === 'declined').length}</div>
+              </div>
+            </div>
+
+            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 14px', border: '1px solid #e5e7eb', marginBottom: '1.25rem' }}>
+              <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>Activity log</div>
+              {buyers.length === 0 && <div style={{ fontSize: 12, color: '#9ca3af' }}>No activity yet.</div>}
+              {buyers.map((b, i) => (
+                <div key={i} style={{ fontSize: 12, lineHeight: 2, color: '#374151', borderBottom: i < buyers.length - 1 ? '1px solid #f3f4f6' : 'none', padding: '2px 0' }}>
+                  {b.status === 'cim_sent' ? `✅ ${b.name} — NDA signed, full CIM delivered` :
+                    b.status === 'declined' ? `❌ ${b.name} — Passed, thank-you email sent` :
+                      `📧 ${b.name} — Teaser outreach sent, awaiting response`}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <button onClick={() => setStep(3)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
+              <button onClick={() => { setStep(0); setBuyers([]); setTranscript(''); setCim({ company: '', dealType: '', revenue: '', ebitda: '', summary: '', highlights: '' }); }}
+                style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
+                + Start New Deal
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <style>{`
+        @keyframes spin { to { transform: rotate(360deg); } }
+        button:hover { opacity: 0.9; }
+        input:focus, textarea:focus { border-color: #2a5298 !important; }
+      `}</style>
+    </main>
   );
 }

@@ -13,6 +13,7 @@ export default function Home() {
   const [step, setStep] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [cim, setCim] = useState<CIM>({
     company: '',
     dealType: '',
@@ -32,11 +33,11 @@ export default function Home() {
     setGenerating(true);
     setTimeout(() => {
       setCim({
-        company: 'Acme Manufacturing Co.',
+        company: 'Test Co.',
         dealType: 'Full Acquisition',
         revenue: '$42M',
         ebitda: '$7.8M',
-        summary: 'Acme Manufacturing Co. is a leading provider of precision-engineered components serving aerospace and defense markets. Founded in 1998, the company has grown to $42M in revenue with consistent 18% EBITDA margins. The business benefits from long-term contracts with blue-chip customers and significant barriers to entry.',
+        summary: 'Test Co. is a leading provider of precision-engineered components serving aerospace and defense markets. Founded in 1998, the company has grown to $42M in revenue with consistent 18% EBITDA margins. The business benefits from long-term contracts with blue-chip customers and significant barriers to entry.',
         highlights: '• Strong recurring revenue base (85% contract renewal rate)\n• Proprietary manufacturing processes with 12 active patents\n• Experienced management team with avg. 15 years tenure\n• Significant runway for geographic expansion',
       });
       setGenerating(false);
@@ -117,10 +118,50 @@ export default function Home() {
                 <div style={{ fontSize: 12, color: '#6b7280' }}>Paste or upload your call or meeting transcript</div>
               </div>
             </div>
+            {/* File drop zone */}
+            <div
+              onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={e => {
+                e.preventDefault();
+                setDragOver(false);
+                const file = e.dataTransfer.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = ev => setTranscript(ev.target?.result as string ?? '');
+                reader.readAsText(file);
+              }}
+              onClick={() => document.getElementById('transcript-file-input')?.click()}
+              style={{
+                border: `2px dashed ${dragOver ? '#2a5298' : '#d1d5db'}`,
+                borderRadius: 8, padding: '18px', textAlign: 'center', cursor: 'pointer',
+                background: dragOver ? '#eef3fb' : '#fafafa', marginBottom: 10,
+                transition: 'all 0.2s',
+              }}>
+              <div style={{ fontSize: 22, marginBottom: 4 }}>📁</div>
+              <div style={{ fontSize: 13, color: '#6b7280' }}>Drop a <strong>.txt</strong> file here, or <span style={{ color: '#2a5298', fontWeight: 600 }}>click to browse</span></div>
+              <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Plain text files only</div>
+              <input id="transcript-file-input" type="file" accept=".txt,text/plain" style={{ display: 'none' }}
+                onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = ev => setTranscript(ev.target?.result as string ?? '');
+                  reader.readAsText(file);
+                  e.target.value = '';
+                }} />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
+              <span style={{ fontSize: 11, color: '#9ca3af' }}>or paste below</span>
+              <div style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
+            </div>
+
             <textarea
               value={transcript}
               onChange={e => setTranscript(e.target.value)}
-              style={{ width: '100%', height: 220, fontSize: 13, padding: '12px', borderRadius: 8, border: '1px solid #e5e7eb', resize: 'vertical', lineHeight: 1.6, color: '#374151', outline: 'none', background: '#fafafa' }}
+              style={{ width: '100%', height: 180, fontSize: 13, padding: '12px', borderRadius: 8, border: '1px solid #e5e7eb', resize: 'vertical', lineHeight: 1.6, color: '#374151', outline: 'none', background: '#fafafa' }}
               placeholder="Paste your meeting or call transcript here...&#10;&#10;Example: 'We discussed the sale of Acme Manufacturing. Revenue is $42M, EBITDA $7.8M...'"
             />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '1rem' }}>

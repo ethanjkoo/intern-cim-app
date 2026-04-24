@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { useTemplates } from './context/TemplatesContext';
 
 type Buyer = {
@@ -22,11 +22,6 @@ type Deal = {
   createdAt: string;
 };
 
-type EmailTemplate = {
-  subject: string;
-  body: string;
-};
-
 type Modal =
   | { type: 'email_preview'; emailType: 'teaser' | 'nda' | 'cim' | 'thankyou'; buyerIndex?: number }
   | { type: 'send_confirm'; count: number }
@@ -35,10 +30,29 @@ type Modal =
   | { type: 'email_templates' }
   | null;
 
+const COLORS = {
+  navy: '#0a1f3d',
+  navyLight: '#152d54',
+  navyMid: '#1e3a6e',
+  accent: '#2563eb',
+  accentLight: '#3b82f6',
+  gold: '#f59e0b',
+  green: '#10b981',
+  red: '#ef4444',
+  purple: '#8b5cf6',
+  bg: '#f0f2f7',
+  white: '#ffffff',
+  border: '#e2e8f0',
+  text: '#1e293b',
+  muted: '#64748b',
+};
+
 export default function Home() {
   const [view, setView] = useState<'dashboard' | 'deal'>('dashboard');
   const [modal, setModal] = useState<Modal>(null);
-  const zohoConnected = false; // will be true once Zoho API is wired in
+  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
+  const [hoveredDeal, setHoveredDeal] = useState<number | null>(null);
+  const zohoConnected = false;
 
   const [deals, setDeals] = useState<Deal[]>([
     {
@@ -65,6 +79,19 @@ export default function Home() {
       createdAt: 'Apr 5, 2026',
       buyers: [],
     },
+    {
+      id: 3,
+      name: 'Meridian Healthcare',
+      teaserFile: 'Meridian_Teaser.pdf',
+      cimFile: '',
+      ndaFile: 'Meridian_NDA.pdf',
+      stage: 'outreach',
+      createdAt: 'Apr 8, 2026',
+      buyers: [
+        { name: 'David Park', email: 'dpark@healthcap.com', company: 'HealthCap Ventures', teaserStatus: 'sent', ndaStatus: 'none', cimStatus: 'none' },
+        { name: 'Lisa Chen', email: 'lchen@medicorp.com', company: 'MediCorp', teaserStatus: 'interested', ndaStatus: 'sent', cimStatus: 'none' },
+      ],
+    },
   ]);
 
   const [activeDeal, setActiveDeal] = useState<Deal | null>(null);
@@ -77,28 +104,22 @@ export default function Home() {
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerCompany, setBuyerCompany] = useState('');
-  const [company, setCompany] = useState({
-    name: 'Ardent Advisory Group',
-    website: '',
-    phone: '',
-    address: '',
-    signature: 'Best regards,\nArdent Advisory Group',
-  });
   const [activeTemplate, setActiveTemplate] = useState<'teaser' | 'nda' | 'cim' | 'thankyou'>('teaser');
-
+  const [company] = useState({ signature: 'Best regards,\nArdent Advisory Group' });
   const { templates, updateTemplate } = useTemplates();
 
   const steps = ['Upload Docs', 'Add Buyers', 'Send Teaser', 'NDA Tracking', 'Summary'];
-
-  const stageLabels: Record<string, string> = { upload: 'Upload', outreach: 'Outreach', nda: 'NDA Tracking', complete: 'Complete' };
-  const stageColors: Record<string, string> = { upload: '#fef3c7', outreach: '#e6f1fb', nda: '#f3e8ff', complete: '#f0f7ee' };
-  const stageTextColors: Record<string, string> = { upload: '#92400e', outreach: '#185fa5', nda: '#6b21a8', complete: '#27500a' };
+  const stageConfig: Record<string, { label: string; color: string; bg: string; icon: string; pct: number }> = {
+    upload:   { label: 'Upload',      color: '#92400e', bg: '#fef3c7', icon: '📁', pct: 10 },
+    outreach: { label: 'Outreach',    color: '#1e40af', bg: '#dbeafe', icon: '📤', pct: 40 },
+    nda:      { label: 'NDA',         color: '#5b21b6', bg: '#ede9fe', icon: '🤝', pct: 70 },
+    complete: { label: 'Complete',    color: '#065f46', bg: '#d1fae5', icon: '✅', pct: 100 },
+  };
 
   const teaserSentCount = buyers.filter(b => b.teaserStatus !== 'pending').length;
   const interestedCount = buyers.filter(b => b.teaserStatus === 'interested').length;
   const ndaSignedCount = buyers.filter(b => b.ndaStatus === 'signed').length;
   const cimSentCount = buyers.filter(b => b.cimStatus === 'sent').length;
-  const passedCount = buyers.filter(b => b.teaserStatus === 'not_interested' || b.ndaStatus === 'declined').length;
 
   const openNewDeal = () => {
     setActiveDeal(null); setStep(0); setDealName('');
@@ -164,59 +185,79 @@ export default function Home() {
     }));
   };
 
-  const resolveTemplate = (type: keyof typeof templates, buyerName?: string) => {
+  const resolveTemplate = (type: keyof typeof templates, bName?: string) => {
     const t = templates[type];
     const replace = (s: string) => s
       .replace(/\[Deal Name\]/g, dealName || 'the deal')
-      .replace(/\[Buyer Name\]/g, buyerName || '[Buyer Name]')
+      .replace(/\[Buyer Name\]/g, bName || '[Buyer Name]')
       .replace(/\[Signature\]/g, company.signature || '');
     return { subject: replace(t.subject), body: replace(t.body) };
   };
 
-  // ── MODALS ──
+  const NavBtn = ({ id, label, onClick }: { id: string; label: string; onClick: () => void }) => (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHoveredNav(id)}
+      onMouseLeave={() => setHoveredNav(null)}
+      style={{
+        background: hoveredNav === id ? COLORS.navyMid : 'transparent',
+        border: `1px solid ${hoveredNav === id ? COLORS.accentLight : '#2a4a7f'}`,
+        borderRadius: 6,
+        padding: hoveredNav === id ? '7px 16px' : '6px 14px',
+        fontSize: 12,
+        cursor: 'pointer',
+        color: hoveredNav === id ? '#fff' : '#a0b4cc',
+        fontWeight: hoveredNav === id ? 600 : 400,
+        transition: 'all 0.15s ease',
+        transform: hoveredNav === id ? 'scale(1.04)' : 'scale(1)',
+        letterSpacing: 0.3,
+      }}>
+      {label}
+    </button>
+  );
+
   const ModalOverlay = () => {
     if (!modal) return null;
-
     const overlayStyle: React.CSSProperties = {
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+      position: 'fixed', inset: 0, background: 'rgba(10,31,61,0.6)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem',
+      backdropFilter: 'blur(4px)',
     };
     const boxStyle: React.CSSProperties = {
-      background: '#fff', borderRadius: 14, padding: '1.5rem',
+      background: COLORS.white, borderRadius: 16, padding: '1.75rem',
       width: '100%', maxWidth: 560, maxHeight: '85vh', overflowY: 'auto',
-      boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
+      boxShadow: '0 25px 80px rgba(10,31,61,0.25)',
+      border: `1px solid ${COLORS.border}`,
     };
 
-    // Email preview modal
     if (modal.type === 'email_preview') {
       const labels: Record<string, string> = { teaser: 'Teaser Outreach', nda: 'NDA Request', cim: 'CIM Delivery', thankyou: 'Thank You' };
       const icons: Record<string, string> = { teaser: '📤', nda: '🤝', cim: '📋', thankyou: '🙏' };
       const buyer = modal.buyerIndex !== undefined ? buyers[modal.buyerIndex] : undefined;
       const resolved = resolveTemplate(modal.emailType, buyer?.name);
-
       return (
         <div style={overlayStyle} onClick={() => setModal(null)}>
           <div style={boxStyle} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 22 }}>{icons[modal.emailType]}</span>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>{icons[modal.emailType]}</div>
                 <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>{labels[modal.emailType]} Email</div>
-                  <div style={{ fontSize: 12, color: '#6b7280' }}>Preview of what buyers will receive</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>{labels[modal.emailType]} Email</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>Preview of what buyers will receive</div>
                 </div>
               </div>
-              <button onClick={() => setModal(null)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: 20, color: '#9ca3af' }}>✕</button>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
             </div>
-            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 14px', marginBottom: '1rem', border: '1px solid #e5e7eb' }}>
-              <div style={{ fontSize: 12, color: '#374151', marginBottom: 4 }}><strong>From:</strong> Ardent Advisory Group &lt;deals@ardentadvisory.com&gt;</div>
-              {buyer && <div style={{ fontSize: 12, color: '#374151', marginBottom: 4 }}><strong>To:</strong> {buyer.name} &lt;{buyer.email}&gt;</div>}
-              <div style={{ fontSize: 12, color: '#374151' }}><strong>Subject:</strong> {resolved.subject}</div>
+            <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', marginBottom: '1rem', border: `1px solid ${COLORS.border}` }}>
+              <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>From:</strong> Ardent Advisory Group &lt;deals@ardentadvisory.com&gt;</div>
+              {buyer && <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>To:</strong> {buyer.name} &lt;{buyer.email}&gt;</div>}
+              <div style={{ fontSize: 12, color: COLORS.text }}><strong>Subject:</strong> {resolved.subject}</div>
             </div>
-            <div style={{ background: '#fff', borderRadius: 8, padding: '12px 14px', border: '1px solid #e5e7eb', fontSize: 13, color: '#374151', lineHeight: 1.8, whiteSpace: 'pre-wrap', marginBottom: '1rem' }}>
+            <div style={{ background: COLORS.white, borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, fontSize: 13, color: COLORS.text, lineHeight: 1.8, whiteSpace: 'pre-wrap', marginBottom: '1rem' }}>
               {resolved.body}
             </div>
             {modal.emailType !== 'thankyou' && (
-              <div style={{ background: '#f0f7ee', border: '1px solid #c6e0b4', borderRadius: 8, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#27500a', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#166534', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span>📎</span>
                 <span>
                   {modal.emailType === 'teaser' && (teaserFile?.name || activeDeal?.teaserFile || 'Teaser.pdf')}
@@ -225,45 +266,42 @@ export default function Home() {
                 </span>
               </div>
             )}
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button onClick={() => setModal({ type: 'email_templates' })} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>✏️ Edit Template</button>
-              <button onClick={() => setModal(null)} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Close</button>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button onClick={() => setModal(null)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Close</button>
             </div>
           </div>
         </div>
       );
     }
 
-    // Send confirm modal
     if (modal.type === 'send_confirm') {
       return (
         <div style={overlayStyle} onClick={() => setModal(null)}>
-          <div style={{ ...boxStyle, maxWidth: 400, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 36, marginBottom: 12 }}>📤</div>
-            <div style={{ fontSize: 16, fontWeight: 600, color: '#0f2548', marginBottom: 8 }}>Send teaser to {modal.count} buyers?</div>
-            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: '1.5rem', lineHeight: 1.6 }}>
+          <div style={{ ...boxStyle, maxWidth: 420, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+            <div style={{ width: 64, height: 64, borderRadius: 16, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, margin: '0 auto 16px' }}>📤</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: COLORS.navy, marginBottom: 8 }}>Send teaser to {modal.count} buyers?</div>
+            <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: '1.5rem', lineHeight: 1.7 }}>
               This will send the teaser email and attachment to all {modal.count} buyers via Zoho. This cannot be undone.
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button onClick={() => setModal(null)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>Cancel</button>
-              <button onClick={() => { sendTeaser(); }} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Yes, Send Now</button>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', color: COLORS.text, fontWeight: 500 }}>Cancel</button>
+              <button onClick={() => { sendTeaser(); }} style={{ background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Yes, Send Now</button>
             </div>
           </div>
         </div>
       );
     }
 
-    // Send success modal
     if (modal.type === 'send_success') {
       return (
         <div style={overlayStyle}>
-          <div style={{ ...boxStyle, maxWidth: 400, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 36, marginBottom: 12 }}>✅</div>
-            <div style={{ fontSize: 16, fontWeight: 600, color: '#0f2548', marginBottom: 8 }}>Teasers sent successfully!</div>
-            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: '1.5rem', lineHeight: 1.6 }}>
-              {modal.count} teaser email{modal.count > 1 ? 's were' : ' was'} sent via Zoho. You can now track responses in the next step.
+          <div style={{ ...boxStyle, maxWidth: 420, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+            <div style={{ width: 64, height: 64, borderRadius: 16, background: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, margin: '0 auto 16px' }}>✅</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: COLORS.navy, marginBottom: 8 }}>Teasers sent!</div>
+            <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: '1.5rem', lineHeight: 1.7 }}>
+              {modal.count} teaser email{modal.count > 1 ? 's were' : ' was'} sent via Zoho. Track responses in the next step.
             </div>
-            <button onClick={() => { setModal(null); setStep(3); }} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 24px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
+            <button onClick={() => { setModal(null); setStep(3); }} style={{ background: COLORS.green, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 24px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
               Go to NDA Tracking →
             </button>
           </div>
@@ -271,38 +309,36 @@ export default function Home() {
       );
     }
 
-    // Send error modal
     if (modal.type === 'send_error') {
       return (
         <div style={overlayStyle} onClick={() => setModal(null)}>
-          <div style={{ ...boxStyle, maxWidth: 400, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 36, marginBottom: 12 }}>❌</div>
-            <div style={{ fontSize: 16, fontWeight: 600, color: '#a32d2d', marginBottom: 8 }}>Failed to send emails</div>
-            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: '1.5rem', lineHeight: 1.6 }}>
-              Could not connect to Zoho. Please check your Zoho API credentials in settings and try again.
+          <div style={{ ...boxStyle, maxWidth: 420, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+            <div style={{ width: 64, height: 64, borderRadius: 16, background: '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, margin: '0 auto 16px' }}>❌</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: '#991b1b', marginBottom: 8 }}>Failed to send emails</div>
+            <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: '1.5rem', lineHeight: 1.7 }}>
+              Could not connect to Zoho. Check your credentials in settings and try again.
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button onClick={() => setModal(null)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>Close</button>
-              <button onClick={() => setModal(null)} style={{ background: '#a32d2d', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Retry</button>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>Close</button>
+              <button onClick={() => setModal(null)} style={{ background: COLORS.red, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Retry</button>
             </div>
           </div>
         </div>
       );
     }
 
-    // Email templates editor
     if (modal.type === 'email_templates') {
       return (
         <div style={overlayStyle} onClick={() => setModal(null)}>
-          <div style={{ ...boxStyle, maxWidth: 400, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 36, marginBottom: 12 }}>✉️</div>
-            <div style={{ fontSize: 16, fontWeight: 600, color: '#0f2548', marginBottom: 8 }}>Edit Email Templates</div>
-            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: '1.5rem', lineHeight: 1.6 }}>
+          <div style={{ ...boxStyle, maxWidth: 420, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+            <div style={{ width: 64, height: 64, borderRadius: 16, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, margin: '0 auto 16px' }}>✉️</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: COLORS.navy, marginBottom: 8 }}>Edit Email Templates</div>
+            <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: '1.5rem', lineHeight: 1.7 }}>
               Email templates are managed in Settings. Changes apply to all deals.
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button onClick={() => setModal(null)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>Cancel</button>
-              <a href="/settings?tab=templates" style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>Cancel</button>
+              <a href="/settings?tab=templates" style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}>
                 Go to Settings →
               </a>
             </div>
@@ -315,33 +351,58 @@ export default function Home() {
   };
 
   const Navbar = () => (
-    <div style={{ background: '#0f2548', padding: '0 2rem', display: 'flex', alignItems: 'center', height: 56, gap: 12, position: 'sticky', top: 0, zIndex: 99 }}>
-      <img src="/logo.png" alt="Ardent Advisory Group" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'contain' }} />
-      <span style={{ color: '#fff', fontWeight: 600, fontSize: 15, letterSpacing: 0.3 }}>Ardent Advisory Group</span>
+    <div style={{
+      background: `linear-gradient(135deg, ${COLORS.navy} 0%, ${COLORS.navyLight} 100%)`,
+      padding: '0 1.75rem',
+      display: 'flex',
+      alignItems: 'center',
+      height: 58,
+      gap: 8,
+      position: 'sticky',
+      top: 0,
+      zIndex: 99,
+      borderBottom: '1px solid rgba(255,255,255,0.06)',
+      boxShadow: '0 2px 20px rgba(10,31,61,0.3)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginRight: 12 }}>
+        <img src="/logo.png" alt="AAG" style={{ width: 30, height: 30, borderRadius: 6, objectFit: 'contain' }} />
+        <div>
+          <div style={{ color: '#fff', fontWeight: 700, fontSize: 14, letterSpacing: 0.4, lineHeight: 1.2 }}>Ardent Advisory</div>
+          <div style={{ color: '#6b8cba', fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>CIM Pipeline</div>
+        </div>
+      </div>
+
+      <div style={{ width: 1, height: 28, background: 'rgba(255,255,255,0.1)', margin: '0 8px' }} />
+
       {view === 'deal' ? (
         <>
-          <span style={{ color: '#6b8cba', fontSize: 13 }}>/ <span style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => setView('dashboard')}>Deals</span></span>
-          <span style={{ color: '#6b8cba', fontSize: 13 }}>/ {dealName || 'New Deal'}</span>
+          <NavBtn id="back" label="← Deals" onClick={() => setView('dashboard')} />
+          <span style={{ color: '#6b8cba', fontSize: 12 }}>/ {dealName || 'New Deal'}</span>
         </>
       ) : (
-        <span style={{ color: '#6b8cba', fontSize: 13 }}>/ Deals</span>
+        <NavBtn id="deals" label="All Deals" onClick={() => setView('dashboard')} />
       )}
-      <a href="/settings" style={{ background: 'transparent', border: '1px solid #2a5298', borderRadius: 8, padding: '5px 12px', fontSize: 12, cursor: 'pointer', color: '#a0b4cc', textDecoration: 'none' }}>
-        ⚙️ Settings
-      </a>    
-      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
-        {/* Zoho connection status */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: zohoConnected ? '#1a4a2e' : '#3a1a1a', borderRadius: 20, padding: '4px 12px' }}>
-          <div style={{ width: 7, height: 7, borderRadius: '50%', background: zohoConnected ? '#4ade80' : '#f87171' }} />
-          <span style={{ fontSize: 11, color: zohoConnected ? '#4ade80' : '#f87171', fontWeight: 500 }}>
-            {zohoConnected ? 'Zoho Connected' : 'Zoho Not Connected'}
+
+      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          background: zohoConnected ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+          borderRadius: 6, padding: '5px 10px',
+          border: `1px solid ${zohoConnected ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`,
+        }}>
+          <div style={{ width: 6, height: 6, borderRadius: '50%', background: zohoConnected ? COLORS.green : COLORS.red }} />
+          <span style={{ fontSize: 11, color: zohoConnected ? '#6ee7b7' : '#fca5a5', fontWeight: 500 }}>
+            {zohoConnected ? 'Zoho Live' : 'Zoho Offline'}
           </span>
         </div>
-        <button onClick={() => setModal({ type: 'email_templates' })} style={{ background: 'transparent', border: '1px solid #2a5298', borderRadius: 8, padding: '5px 12px', fontSize: 12, cursor: 'pointer', color: '#a0b4cc' }}>
-          ✏️ Email Templates
-        </button>
-        <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#2a5298', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#fff', fontWeight: 600 }}>E</div>
-        <span style={{ color: '#a0b4cc', fontSize: 12 }}>Ethan</span>
+
+        <NavBtn id="settings" label="⚙ Settings" onClick={() => window.location.href = '/settings'} />
+        <NavBtn id="newdeal" label="+ New Deal" onClick={openNewDeal} />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid rgba(255,255,255,0.1)' }}>
+          <div style={{ width: 30, height: 30, borderRadius: 6, background: COLORS.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#fff', fontWeight: 700 }}>E</div>
+          <span style={{ color: '#a0b4cc', fontSize: 12 }}>Ethan</span>
+        </div>
       </div>
     </div>
   );
@@ -354,90 +415,164 @@ export default function Home() {
     const totalCims = deals.reduce((a, d) => a + d.buyers.filter(b => b.cimStatus === 'sent').length, 0);
 
     return (
-      <main style={{ minHeight: '100vh', background: '#f4f6f9', fontFamily: "'Segoe UI', sans-serif" }}>
+      <main style={{ minHeight: '100vh', background: COLORS.bg, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
         <Navbar />
         <ModalOverlay />
-        <div style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-            <div>
-              <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f2548', margin: 0 }}>Deal Dashboard</h1>
-              <p style={{ fontSize: 13, color: '#6b7280', margin: '4px 0 0' }}>Manage all active CIM pipelines</p>
-            </div>
-            <button onClick={openNewDeal} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>+ New Deal</button>
+
+        <div style={{ maxWidth: 1100, margin: '0 auto', padding: '2rem 1.5rem' }}>
+
+          {/* Header */}
+          <div style={{ marginBottom: '2rem' }}>
+            <h1 style={{ fontSize: 26, fontWeight: 800, color: COLORS.navy, margin: '0 0 4px', letterSpacing: -0.5 }}>Deal Dashboard</h1>
+            <p style={{ fontSize: 13, color: COLORS.muted, margin: 0 }}>Manage all active CIM pipelines · {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: '1.75rem' }}>
+          {/* Stats row */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: '2rem' }}>
             {[
-              { label: 'Total Deals', value: totalDeals, bg: '#f8fafc', border: '#e5e7eb', color: '#0f2548' },
-              { label: 'Active Deals', value: activeDeals, bg: '#e6f1fb', border: '#b5d4f4', color: '#185fa5' },
-              { label: 'Total Buyers', value: totalBuyers, bg: '#f3e8ff', border: '#d8b4fe', color: '#6b21a8' },
-              { label: 'CIMs Delivered', value: totalCims, bg: '#f0f7ee', border: '#c6e0b4', color: '#27500a' },
+              { label: 'Total Deals', value: totalDeals, icon: '📂', color: COLORS.navy, bg: '#e8eef7', border: '#c7d4e8' },
+              { label: 'Active Deals', value: activeDeals, icon: '🔄', color: '#1d4ed8', bg: '#dbeafe', border: '#bfdbfe' },
+              { label: 'Total Buyers', value: totalBuyers, icon: '👥', color: '#6d28d9', bg: '#ede9fe', border: '#ddd6fe' },
+              { label: 'CIMs Delivered', value: totalCims, icon: '✅', color: '#065f46', bg: '#d1fae5', border: '#a7f3d0' },
             ].map(s => (
-              <div key={s.label} style={{ background: s.bg, border: `1px solid ${s.border}`, borderRadius: 10, padding: '14px 16px', textAlign: 'center' }}>
-                <div style={{ fontSize: 11, color: s.color, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>{s.label}</div>
-                <div style={{ fontSize: 28, fontWeight: 700, color: s.color }}>{s.value}</div>
+              <div key={s.label} style={{ background: s.bg, border: `1px solid ${s.border}`, borderRadius: 12, padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(255,255,255,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, flexShrink: 0 }}>{s.icon}</div>
+                <div>
+                  <div style={{ fontSize: 28, fontWeight: 800, color: s.color, lineHeight: 1 }}>{s.value}</div>
+                  <div style={{ fontSize: 11, color: s.color, marginTop: 3, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, opacity: 0.8 }}>{s.label}</div>
+                </div>
               </div>
             ))}
           </div>
 
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-            <div style={{ padding: '14px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 14, fontWeight: 600, color: '#0f2548' }}>All Deals</span>
-              <span style={{ fontSize: 12, color: '#9ca3af' }}>{deals.length} total</span>
-            </div>
-            {deals.length === 0 && (
-              <div style={{ padding: '3rem', textAlign: 'center' }}>
-                <div style={{ fontSize: 32, marginBottom: 8 }}>📂</div>
-                <div style={{ fontSize: 14, color: '#6b7280', marginBottom: 16 }}>No deals yet</div>
-                <button onClick={openNewDeal} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>+ New Deal</button>
-              </div>
-            )}
-            {deals.map((deal, i) => {
+          {/* Deals grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 16 }}>
+            {deals.map(deal => {
+              const cfg = stageConfig[deal.stage];
+              const cimsSent = deal.buyers.filter(b => b.cimStatus === 'sent').length;
               const interested = deal.buyers.filter(b => b.teaserStatus === 'interested').length;
               const ndaSigned = deal.buyers.filter(b => b.ndaStatus === 'signed').length;
-              const cimsSent = deal.buyers.filter(b => b.cimStatus === 'sent').length;
+              const isHovered = hoveredDeal === deal.id;
+
               return (
-                <div key={deal.id} style={{ padding: '16px 20px', borderBottom: i < deals.length - 1 ? '1px solid #f3f4f6' : 'none', display: 'flex', alignItems: 'center', gap: 16 }}
-                  onMouseEnter={e => (e.currentTarget.style.background = '#fafafa')}
-                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
-                  <div style={{ width: 40, height: 40, borderRadius: 10, background: '#0f2548', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{deal.name[0]}</div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: '#0f2548', marginBottom: 2 }}>{deal.name}</div>
-                    <div style={{ fontSize: 12, color: '#6b7280' }}>{deal.teaserFile ? `📎 ${deal.teaserFile}` : 'No teaser uploaded'} · {deal.buyers.length} buyers</div>
+                <div key={deal.id}
+                  onMouseEnter={() => setHoveredDeal(deal.id)}
+                  onMouseLeave={() => setHoveredDeal(null)}
+                  style={{
+                    background: COLORS.white,
+                    border: `1px solid ${isHovered ? '#c7d4e8' : COLORS.border}`,
+                    borderRadius: 14,
+                    padding: '1.25rem',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease',
+                    transform: isHovered ? 'translateY(-3px)' : 'translateY(0)',
+                    boxShadow: isHovered ? '0 12px 40px rgba(10,31,61,0.12)' : '0 1px 4px rgba(0,0,0,0.05)',
+                    position: 'relative',
+                    overflow: 'hidden',
+                  }}>
+
+                  {/* Top accent line */}
+                  <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: cfg.color, borderRadius: '14px 14px 0 0', opacity: 0.7 }} />
+
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, marginTop: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ width: 42, height: 42, borderRadius: 10, background: cfg.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>
+                        {deal.name[0]}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.navy, lineHeight: 1.2 }}>{deal.name}</div>
+                        <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>{deal.createdAt} · {deal.buyers.length} buyers</div>
+                      </div>
+                    </div>
+                    <span style={{ fontSize: 10, background: cfg.bg, color: cfg.color, padding: '3px 8px', borderRadius: 20, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, flexShrink: 0 }}>
+                      {cfg.label}
+                    </span>
                   </div>
-                  <span style={{ fontSize: 11, background: stageColors[deal.stage], color: stageTextColors[deal.stage], padding: '4px 10px', borderRadius: 20, fontWeight: 600, flexShrink: 0 }}>{stageLabels[deal.stage]}</span>
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                    {interested > 0 && <span style={{ fontSize: 11, background: '#e6f1fb', color: '#185fa5', padding: '3px 8px', borderRadius: 20 }}>👀 {interested} interested</span>}
-                    {ndaSigned > 0 && <span style={{ fontSize: 11, background: '#f0f7ee', color: '#27500a', padding: '3px 8px', borderRadius: 20 }}>✍️ {ndaSigned} NDA signed</span>}
-                    {cimsSent > 0 && <span style={{ fontSize: 11, background: '#f3e8ff', color: '#6b21a8', padding: '3px 8px', borderRadius: 20 }}>📄 {cimsSent} CIM sent</span>}
+
+                  {/* Progress bar */}
+                  <div style={{ background: '#f1f5f9', borderRadius: 4, height: 5, marginBottom: 12, overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${cfg.pct}%`, background: cfg.color, borderRadius: 4, transition: 'width 0.5s ease', opacity: 0.8 }} />
                   </div>
-                  <div style={{ fontSize: 11, color: '#9ca3af', flexShrink: 0 }}>{deal.createdAt}</div>
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                    <button onClick={() => openExistingDeal(deal)} style={{ fontSize: 12, padding: '6px 14px', borderRadius: 8, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#0f2548', fontWeight: 600 }}>Open</button>
-                    <button onClick={() => deleteDeal(deal.id)} style={{ fontSize: 12, padding: '6px 10px', borderRadius: 8, cursor: 'pointer', border: '1px solid #fee2e2', background: '#fff', color: '#a32d2d' }}>✕</button>
+
+                  {/* Buyer stats */}
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
+                    {deal.buyers.length === 0 && <span style={{ fontSize: 11, color: COLORS.muted }}>No buyers added yet</span>}
+                    {interested > 0 && <span style={{ fontSize: 11, background: '#dbeafe', color: '#1e40af', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>👀 {interested} interested</span>}
+                    {ndaSigned > 0 && <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>✍️ {ndaSigned} NDA signed</span>}
+                    {cimsSent > 0 && <span style={{ fontSize: 11, background: '#ede9fe', color: '#5b21b6', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>📋 {cimsSent} CIM sent</span>}
+                    {deal.teaserFile && <span style={{ fontSize: 11, background: '#f0fdf4', color: '#166534', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>📎 Teaser ready</span>}
+                  </div>
+
+                  {/* Action buttons */}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      onClick={() => openExistingDeal(deal)}
+                      style={{
+                        flex: 1, fontSize: 12, padding: '8px', borderRadius: 8, cursor: 'pointer',
+                        border: `1px solid ${COLORS.navy}`, background: isHovered ? COLORS.navy : 'transparent',
+                        color: isHovered ? '#fff' : COLORS.navy, fontWeight: 600, transition: 'all 0.15s ease',
+                      }}>
+                      Open Deal
+                    </button>
+                    <button
+                      onClick={e => { e.stopPropagation(); deleteDeal(deal.id); }}
+                      style={{
+                        fontSize: 12, padding: '8px 12px', borderRadius: 8, cursor: 'pointer',
+                        border: '1px solid #fecaca', background: isHovered ? '#fef2f2' : 'transparent',
+                        color: '#dc2626', transition: 'all 0.15s ease',
+                      }}>
+                      ✕
+                    </button>
                   </div>
                 </div>
               );
             })}
+
+            {/* New deal card */}
+            <div
+              onClick={openNewDeal}
+              onMouseEnter={() => setHoveredDeal(-1)}
+              onMouseLeave={() => setHoveredDeal(null)}
+              style={{
+                background: hoveredDeal === -1 ? '#f8faff' : COLORS.white,
+                border: `2px dashed ${hoveredDeal === -1 ? COLORS.accent : '#cbd5e1'}`,
+                borderRadius: 14, padding: '1.25rem',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                transform: hoveredDeal === -1 ? 'translateY(-3px)' : 'translateY(0)',
+                display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                minHeight: 180, gap: 10,
+              }}>
+              <div style={{ width: 44, height: 44, borderRadius: 10, background: hoveredDeal === -1 ? '#dbeafe' : '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, transition: 'all 0.2s' }}>+</div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: hoveredDeal === -1 ? COLORS.accent : COLORS.muted }}>New Deal</div>
+              <div style={{ fontSize: 11, color: COLORS.muted, textAlign: 'center', lineHeight: 1.5 }}>Start a new CIM pipeline</div>
+            </div>
           </div>
         </div>
+
+        <style>{`
+          * { box-sizing: border-box; }
+          body { margin: 0; }
+        `}</style>
       </main>
     );
   }
 
   // ── DEAL VIEW ──
   return (
-    <main style={{ minHeight: '100vh', background: '#f4f6f9', fontFamily: "'Segoe UI', sans-serif" }}>
+    <main style={{ minHeight: '100vh', background: COLORS.bg, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
       <Navbar />
       <ModalOverlay />
-      <div style={{ maxWidth: 820, margin: '0 auto', padding: '2rem 1rem' }}>
+      <div style={{ maxWidth: 860, margin: '0 auto', padding: '2rem 1.5rem' }}>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
           <div>
-            <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f2548', margin: 0 }}>{dealName || 'New Deal'}</h1>
-            <p style={{ fontSize: 13, color: '#6b7280', margin: '4px 0 0' }}>Manage your deal pipeline below.</p>
+            <h1 style={{ fontSize: 22, fontWeight: 800, color: COLORS.navy, margin: '0 0 4px', letterSpacing: -0.3 }}>{dealName || 'New Deal'}</h1>
+            <p style={{ fontSize: 13, color: COLORS.muted, margin: 0 }}>Follow the steps below to manage your deal pipeline</p>
           </div>
-          <button onClick={saveDeal} style={{ background: '#fff', color: '#0f2548', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>💾 Save & Exit</button>
+          <button onClick={saveDeal} style={{ background: COLORS.white, color: COLORS.navy, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: 'pointer', fontWeight: 600, boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+            💾 Save & Exit
+          </button>
         </div>
 
         {/* Steps */}
@@ -447,326 +582,313 @@ export default function Home() {
             const done = i < step;
             return (
               <div key={i} onClick={() => setStep(i)} style={{
-                flex: 1, textAlign: 'center', padding: active ? '18px 6px 14px' : '10px 6px 10px',
+                flex: 1, textAlign: 'center',
+                padding: active ? '16px 6px 12px' : '10px 6px',
                 cursor: 'pointer', fontSize: active ? 13 : 11, fontWeight: active ? 700 : 400,
-                background: active ? '#0f2548' : done ? '#f0f7ee' : '#fff',
-                color: active ? '#fff' : done ? '#27500a' : '#6b7280',
-                borderRadius: '8px 8px 0 0', border: `1px solid ${active ? '#0f2548' : '#e5e7eb'}`,
-                borderBottom: active ? 'none' : '1px solid #e5e7eb',
-                boxShadow: active ? '0 -3px 10px rgba(15,37,72,0.15)' : 'none',
+                background: active ? COLORS.navy : done ? '#f0fdf4' : COLORS.white,
+                color: active ? '#fff' : done ? '#065f46' : COLORS.muted,
+                borderRadius: '10px 10px 0 0',
+                border: `1px solid ${active ? COLORS.navy : done ? '#bbf7d0' : COLORS.border}`,
+                borderBottom: active ? 'none' : `1px solid ${COLORS.border}`,
+                boxShadow: active ? '0 -4px 12px rgba(10,31,61,0.12)' : 'none',
                 transition: 'all 0.2s', userSelect: 'none',
               }}>
-                <div style={{ fontSize: active ? 22 : 15, marginBottom: 4 }}>{done ? '✓' : ['📁', '👥', '📤', '🤝', '📊'][i]}</div>
+                <div style={{ fontSize: active ? 20 : 14, marginBottom: 3 }}>{done ? '✓' : ['📁', '👥', '📤', '🤝', '📊'][i]}</div>
                 {s}
               </div>
             );
           })}
         </div>
 
-        {/* Step 0 — Upload Docs */}
-        {step === 0 && (
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📁</div>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Upload Documents</div>
-                <div style={{ fontSize: 12, color: '#6b7280' }}>Upload your Teaser, NDA, and full CIM documents</div>
-              </div>
-            </div>
+        {/* Step panels */}
+        <div style={{ background: COLORS.white, border: `1px solid ${COLORS.border}`, borderRadius: '0 12px 12px 12px', padding: '1.5rem', boxShadow: '0 2px 12px rgba(10,31,61,0.06)' }}>
 
-            <div style={{ marginBottom: '1rem' }}>
-              <label style={{ fontSize: 12, color: '#374151', fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal name <span style={{ color: '#a32d2d' }}>*</span></label>
-              <input value={dealName} onChange={e => setDealName(e.target.value)} placeholder="e.g. Acme Manufacturing Co."
-                style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: '1px solid #e5e7eb', outline: 'none', background: '#fafafa', color: '#374151' }} />
-            </div>
-
-            {[
-              { label: 'Teaser CIM', sublabel: 'Sent to all buyers in the initial outreach', id: 'teaser-input', file: teaserFile, setter: setTeaserFile, icon: '📄', existing: activeDeal?.teaserFile },
-              { label: 'NDA Template', sublabel: 'Sent to interested buyers automatically', id: 'nda-input', file: ndaFile, setter: setNdaFile, icon: '🤝', existing: activeDeal?.ndaFile },
-              { label: 'Full CIM', sublabel: 'Sent only after NDA is signed', id: 'cim-input', file: cimFile, setter: setCimFile, icon: '📋', existing: activeDeal?.cimFile },
-            ].map(doc => (
-              <div key={doc.id} style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: 12, color: '#374151', fontWeight: 600, display: 'block', marginBottom: 4 }}>
-                  {doc.label} <span style={{ color: '#a32d2d' }}>*</span>
-                  <span style={{ fontSize: 11, color: '#9ca3af', fontWeight: 400, marginLeft: 6 }}>{doc.sublabel}</span>
-                </label>
-                <div onClick={() => document.getElementById(doc.id)?.click()}
-                  style={{ border: `2px dashed ${doc.file || doc.existing ? '#639922' : '#d1d5db'}`, borderRadius: 8, padding: '14px 16px', cursor: 'pointer', background: doc.file || doc.existing ? '#f0f7ee' : '#fafafa', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <span style={{ fontSize: 22 }}>{doc.file || doc.existing ? '✅' : doc.icon}</span>
-                  <div>
-                    <div style={{ fontSize: 13, color: doc.file || doc.existing ? '#27500a' : '#6b7280', fontWeight: doc.file || doc.existing ? 600 : 400 }}>
-                      {doc.file ? doc.file.name : doc.existing ? doc.existing : `Click to upload ${doc.label} (PDF)`}
-                    </div>
-                    {!doc.file && !doc.existing && <div style={{ fontSize: 11, color: '#9ca3af' }}>PDF, DOC, or DOCX</div>}
-                  </div>
-                  <input id={doc.id} type="file" accept=".pdf,.doc,.docx" style={{ display: 'none' }}
-                    onChange={e => { const f = e.target.files?.[0]; if (f) doc.setter(f); e.target.value = ''; }} />
-                </div>
-              </div>
-            ))}
-
-            <div style={{ background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 8, padding: '10px 14px', marginBottom: '1.25rem', fontSize: 12, color: '#92400e' }}>
-              🔒 Documents are only sent to buyers when you explicitly trigger it — nothing is sent automatically without your approval
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button onClick={() => setStep(1)} disabled={!dealName || (!teaserFile && !activeDeal?.teaserFile) || (!cimFile && !activeDeal?.cimFile) || (!ndaFile && !activeDeal?.ndaFile)}
-                style={{ background: dealName && (teaserFile || activeDeal?.teaserFile) && (cimFile || activeDeal?.cimFile) && (ndaFile || activeDeal?.ndaFile) ? '#0f2548' : '#d1d5db', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                Add Buyers →
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 1 — Add Buyers */}
-        {step === 1 && (
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>👥</div>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Add Buyers</div>
-                <div style={{ fontSize: 12, color: '#6b7280' }}>Add all potential buyers who will receive the teaser</div>
-              </div>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-              {buyers.length === 0 && <div style={{ fontSize: 12, color: '#9ca3af', padding: '8px 0' }}>No buyers added yet.</div>}
-              {buyers.map((b, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 8, padding: '10px 12px', border: '1px solid #e5e7eb' }}>
-                  <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#0f2548', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: '#0f2548' }}>{b.name}</div>
-                    <div style={{ fontSize: 11, color: '#6b7280' }}>{b.company} · {b.email}</div>
-                  </div>
-                  <button onClick={() => setBuyers(buyers.filter((_, j) => j !== i))} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#9ca3af', fontSize: 16 }}>✕</button>
-                </div>
-              ))}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: 8, marginBottom: '1.25rem' }}>
-              <input value={buyerName} onChange={e => setBuyerName(e.target.value)} placeholder="Full name"
-                style={{ fontSize: 13, padding: '9px 12px', borderRadius: 8, border: '1px solid #e5e7eb', outline: 'none', background: '#fafafa', color: '#374151' }} />
-              <input value={buyerCompany} onChange={e => setBuyerCompany(e.target.value)} placeholder="Company"
-                style={{ fontSize: 13, padding: '9px 12px', borderRadius: 8, border: '1px solid #e5e7eb', outline: 'none', background: '#fafafa', color: '#374151' }} />
-              <input value={buyerEmail} onChange={e => setBuyerEmail(e.target.value)} placeholder="Email" onKeyDown={e => e.key === 'Enter' && addBuyer()}
-                style={{ fontSize: 13, padding: '9px 12px', borderRadius: 8, border: '1px solid #e5e7eb', outline: 'none', background: '#fafafa', color: '#374151' }} />
-              <button onClick={addBuyer} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>+ Add</button>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button onClick={() => setStep(0)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
-              <button onClick={() => setStep(2)} disabled={buyers.length === 0}
-                style={{ background: buyers.length > 0 ? '#0f2548' : '#d1d5db', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: buyers.length > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
-                Review & Send →
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2 — Send Teaser */}
-        {step === 2 && (
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📤</div>
+          {/* Step 0 — Upload */}
+          {step === 0 && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+                <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📁</div>
                 <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Send Teaser</div>
-                  <div style={{ fontSize: 12, color: '#6b7280' }}>Review before sending to all {buyers.length} buyers via Zoho</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Upload Documents</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>Upload your Teaser, NDA, and full CIM</div>
                 </div>
               </div>
-              <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser' })}
-                style={{ fontSize: 12, padding: '7px 14px', borderRadius: 8, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#0f2548' }}>
-                👁 Preview Email
-              </button>
-            </div>
-
-            {/* Zoho warning if not connected */}
-            {!zohoConnected && (
-              <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 8, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#a32d2d', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>⚠️</span>
-                <span>Zoho is not connected. Emails will not actually send until Zoho API credentials are configured.</span>
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal name <span style={{ color: COLORS.red }}>*</span></label>
+                <input value={dealName} onChange={e => setDealName(e.target.value)} placeholder="e.g. Acme Manufacturing Co."
+                  style={{ width: '100%', fontSize: 13, padding: '10px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', background: '#fafafa', color: COLORS.text }} />
               </div>
-            )}
-
-            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 14px', border: '1px solid #e5e7eb', marginBottom: '1rem' }}>
-              <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Email summary</div>
-              <div style={{ fontSize: 12, color: '#374151', lineHeight: 1.8 }}>
-                <div><strong>Subject:</strong> {resolveTemplate('teaser').subject}</div>
-                <div><strong>Attachment:</strong> 📎 {teaserFile?.name || activeDeal?.teaserFile}</div>
-                <div><strong>Recipients:</strong> {buyers.length} buyers</div>
-              </div>
-            </div>
-
-            <div style={{ background: '#f0f7ee', border: '1px solid #c6e0b4', borderRadius: 8, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#27500a', lineHeight: 1.8 }}>
-              <strong>What happens after sending:</strong><br />
-              👀 Buyer replies interested → NDA sent automatically<br />
-              ❌ Buyer replies not interested → Thank-you email sent automatically
-            </div>
-
-            <div style={{ marginBottom: '1.25rem' }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Sending to:</div>
-              {buyers.map((b, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#374151', padding: '4px 0', borderBottom: i < buyers.length - 1 ? '1px solid #f3f4f6' : 'none' }}>
-                  <div style={{ width: 24, height: 24, borderRadius: '50%', background: '#0f2548', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
-                  <span style={{ fontWeight: 600 }}>{b.name}</span>
-                  <span style={{ color: '#9ca3af' }}>{b.company}</span>
-                  <span style={{ color: '#9ca3af' }}>·</span>
-                  <span style={{ color: '#6b7280' }}>{b.email}</span>
-                  <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser', buyerIndex: i })}
-                    style={{ marginLeft: 'auto', fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#6b7280' }}>Preview</button>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button onClick={() => setStep(1)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
-              <button onClick={() => setModal({ type: 'send_confirm', count: buyers.length })}
-                style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
-                Send Teaser to {buyers.length} Buyers →
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 3 — NDA Tracking */}
-        {step === 3 && (
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🤝</div>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Response & NDA Tracking</div>
-                <div style={{ fontSize: 12, color: '#6b7280' }}>Track buyer responses — emails trigger automatically via Zoho</div>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: '1.25rem' }}>
               {[
-                { label: 'Teaser Sent', value: teaserSentCount, color: '#185fa5', bg: '#e6f1fb' },
-                { label: 'Interested', value: interestedCount, color: '#6b21a8', bg: '#f3e8ff' },
-                { label: 'NDA Signed', value: ndaSignedCount, color: '#27500a', bg: '#f0f7ee' },
-                { label: 'CIM Sent', value: cimSentCount, color: '#065f46', bg: '#d1fae5' },
-              ].map(s => (
-                <div key={s.label} style={{ background: s.bg, borderRadius: 8, padding: '10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 10, color: s.color, marginBottom: 2, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>{s.label}</div>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: s.color }}>{s.value}</div>
+                { label: 'Teaser CIM', sublabel: 'Sent to all buyers in initial outreach', id: 'teaser-input', file: teaserFile, setter: setTeaserFile, icon: '📄', existing: activeDeal?.teaserFile },
+                { label: 'NDA Template', sublabel: 'Sent to interested buyers', id: 'nda-input', file: ndaFile, setter: setNdaFile, icon: '🤝', existing: activeDeal?.ndaFile },
+                { label: 'Full CIM', sublabel: 'Sent only after NDA is signed', id: 'cim-input', file: cimFile, setter: setCimFile, icon: '📋', existing: activeDeal?.cimFile },
+              ].map(doc => (
+                <div key={doc.id} style={{ marginBottom: '1rem' }}>
+                  <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                    {doc.label} <span style={{ color: COLORS.red }}>*</span>
+                    <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400, marginLeft: 6 }}>{doc.sublabel}</span>
+                  </label>
+                  <div onClick={() => document.getElementById(doc.id)?.click()}
+                    style={{ border: `2px dashed ${doc.file || doc.existing ? COLORS.green : '#cbd5e1'}`, borderRadius: 10, padding: '14px 16px', cursor: 'pointer', background: doc.file || doc.existing ? '#f0fdf4' : '#fafafa', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontSize: 22 }}>{doc.file || doc.existing ? '✅' : doc.icon}</span>
+                    <div>
+                      <div style={{ fontSize: 13, color: doc.file || doc.existing ? '#166534' : COLORS.muted, fontWeight: doc.file || doc.existing ? 600 : 400 }}>
+                        {doc.file ? doc.file.name : doc.existing ? doc.existing : `Click to upload ${doc.label} (PDF)`}
+                      </div>
+                      {!doc.file && !doc.existing && <div style={{ fontSize: 11, color: '#94a3b8' }}>PDF, DOC, or DOCX</div>}
+                    </div>
+                    <input id={doc.id} type="file" accept=".pdf,.doc,.docx" style={{ display: 'none' }}
+                      onChange={e => { const f = e.target.files?.[0]; if (f) doc.setter(f); e.target.value = ''; }} />
+                  </div>
                 </div>
               ))}
+              <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '10px 14px', marginBottom: '1.25rem', fontSize: 12, color: '#92400e' }}>
+                🔒 Documents are only sent when you explicitly trigger it
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button onClick={() => setStep(1)} disabled={!dealName || (!teaserFile && !activeDeal?.teaserFile) || (!cimFile && !activeDeal?.cimFile) || (!ndaFile && !activeDeal?.ndaFile)}
+                  style={{ background: dealName && (teaserFile || activeDeal?.teaserFile) && (cimFile || activeDeal?.cimFile) && (ndaFile || activeDeal?.ndaFile) ? COLORS.navy : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                  Add Buyers →
+                </button>
+              </div>
             </div>
+          )}
 
-            <div style={{ background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#374151', lineHeight: 1.8 }}>
-              <strong>Automated via Zoho:</strong><br />
-              👀 Interested → NDA email + attachment sent automatically<br />
-              ✍️ NDA signed → Full CIM delivered automatically<br />
-              ❌ Not interested or NDA declined → Thank-you email sent automatically
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: '1.25rem' }}>
-              {buyers.map((b, i) => (
-                <div key={i} style={{ background: '#f8fafc', borderRadius: 10, border: '1px solid #e5e7eb', padding: '12px 14px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                    <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#0f2548', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+          {/* Step 1 — Add Buyers */}
+          {step === 1 && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+                <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>👥</div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Add Buyers</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>Add potential buyers who will receive the teaser</div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+                {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, padding: '8px 0' }}>No buyers added yet.</div>}
+                {buyers.map((b, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.border}` }}>
+                    <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: '#0f2548' }}>{b.name}</div>
-                      <div style={{ fontSize: 11, color: '#6b7280' }}>{b.company} · {b.email}</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{b.name}</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {b.cimStatus === 'sent' && <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>✅ CIM Delivered</span>}
-                      {b.teaserStatus === 'not_interested' && <span style={{ fontSize: 11, background: '#fef2f2', color: '#a32d2d', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>❌ Passed</span>}
-                      {b.ndaStatus === 'declined' && <span style={{ fontSize: 11, background: '#fef2f2', color: '#a32d2d', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>❌ NDA Declined</span>}
-                    </div>
+                    <button onClick={() => setBuyers(buyers.filter((_, j) => j !== i))} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
                   </div>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: 8, marginBottom: '1.25rem' }}>
+                {[
+                  { value: buyerName, setter: setBuyerName, placeholder: 'Full name' },
+                  { value: buyerCompany, setter: setBuyerCompany, placeholder: 'Company' },
+                  { value: buyerEmail, setter: setBuyerEmail, placeholder: 'Email' },
+                ].map((f, i) => (
+                  <input key={i} value={f.value} onChange={e => f.setter(e.target.value)} placeholder={f.placeholder}
+                    onKeyDown={e => e.key === 'Enter' && addBuyer()}
+                    style={{ fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', background: '#fafafa', color: COLORS.text }} />
+                ))}
+                <button onClick={addBuyer} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>+ Add</button>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <button onClick={() => setStep(0)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
+                <button onClick={() => setStep(2)} disabled={buyers.length === 0}
+                  style={{ background: buyers.length > 0 ? COLORS.navy : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: buyers.length > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+                  Review & Send →
+                </button>
+              </div>
+            </div>
+          )}
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: b.teaserStatus === 'interested' ? 8 : 0 }}>
-                    <div style={{ fontSize: 11, color: '#9ca3af', width: 80, flexShrink: 0 }}>Teaser</div>
-                    {b.teaserStatus === 'sent' ? (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button onClick={() => setTeaserResponse(i, 'interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#374151' }}>👀 Interested</button>
-                        <button onClick={() => setTeaserResponse(i, 'not_interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#374151' }}>✕ Not Interested</button>
+          {/* Step 2 — Send Teaser */}
+          {step === 2 && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📤</div>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Send Teaser</div>
+                    <div style={{ fontSize: 12, color: COLORS.muted }}>Review before sending to {buyers.length} buyers via Zoho</div>
+                  </div>
+                </div>
+                <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser' })}
+                  style={{ fontSize: 12, padding: '7px 14px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.navy, fontWeight: 500 }}>
+                  👁 Preview Email
+                </button>
+              </div>
+              {!zohoConnected && (
+                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#991b1b', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span>⚠️</span><span>Zoho not connected — emails won't send until credentials are configured in Settings.</span>
+                </div>
+              )}
+              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, marginBottom: '1rem' }}>
+                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>Email summary</div>
+                <div style={{ fontSize: 12, color: COLORS.text, lineHeight: 1.8 }}>
+                  <div><strong>Subject:</strong> {resolveTemplate('teaser').subject}</div>
+                  <div><strong>Attachment:</strong> 📎 {teaserFile?.name || activeDeal?.teaserFile}</div>
+                  <div><strong>Recipients:</strong> {buyers.length} buyers</div>
+                </div>
+              </div>
+              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#166534', lineHeight: 1.8 }}>
+                <strong>After sending:</strong><br />
+                👀 Buyer interested → NDA sent for review<br />
+                ❌ Not interested → Thank-you email sent automatically
+              </div>
+              <div style={{ marginBottom: '1.25rem' }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.text, marginBottom: 8 }}>Sending to:</div>
+                {buyers.map((b, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '6px 0', borderBottom: i < buyers.length - 1 ? `1px solid #f1f5f9` : 'none' }}>
+                    <div style={{ width: 26, height: 26, borderRadius: 6, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                    <span style={{ fontWeight: 600 }}>{b.name}</span>
+                    <span style={{ color: COLORS.muted }}>{b.company}</span>
+                    <span style={{ color: '#cbd5e1' }}>·</span>
+                    <span style={{ color: COLORS.muted }}>{b.email}</span>
+                    <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser', buyerIndex: i })}
+                      style={{ marginLeft: 'auto', fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.muted }}>Preview</button>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <button onClick={() => setStep(1)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
+                <button onClick={() => setModal({ type: 'send_confirm', count: buyers.length })}
+                  style={{ background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
+                  Send Teaser to {buyers.length} Buyers →
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3 — NDA Tracking */}
+          {step === 3 && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+                <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🤝</div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Response & NDA Tracking</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>Track buyer responses — emails trigger via Zoho</div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
+                {[
+                  { label: 'Sent', value: teaserSentCount, color: '#1d4ed8', bg: '#dbeafe' },
+                  { label: 'Interested', value: interestedCount, color: '#6d28d9', bg: '#ede9fe' },
+                  { label: 'NDA Signed', value: ndaSignedCount, color: '#065f46', bg: '#d1fae5' },
+                  { label: 'CIM Sent', value: cimSentCount, color: '#065f46', bg: '#a7f3d0' },
+                ].map(s => (
+                  <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 10, color: s.color, marginBottom: 3, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 700 }}>{s.label}</div>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: s.color }}>{s.value}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ background: '#f8fafc', border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: COLORS.text, lineHeight: 1.9 }}>
+                <strong>Automated via Zoho:</strong> 👀 Interested → NDA sent · ✍️ Signed → CIM sent · ❌ Declined → Thank-you sent
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: '1.25rem' }}>
+                {buyers.map((b, i) => (
+                  <div key={i} style={{ background: '#f8fafc', borderRadius: 12, border: `1px solid ${COLORS.border}`, padding: '14px 16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                      <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.navy }}>{b.name}</div>
+                        <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
                       </div>
-                    ) : b.teaserStatus === 'interested' ? (
-                      <span style={{ fontSize: 11, background: '#e6f1fb', color: '#185fa5', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>👀 Interested — NDA sent via Zoho</span>
-                    ) : b.teaserStatus === 'not_interested' ? (
-                      <span style={{ fontSize: 11, background: '#fef2f2', color: '#a32d2d', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>Not interested — Thank-you sent via Zoho</span>
-                    ) : (
-                      <span style={{ fontSize: 11, color: '#9ca3af' }}>Awaiting response</span>
-                    )}
-                  </div>
-
-                  {b.teaserStatus === 'interested' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <div style={{ fontSize: 11, color: '#9ca3af', width: 80, flexShrink: 0 }}>NDA</div>
-                      {b.ndaStatus === 'sent' ? (
+                      {b.cimStatus === 'sent' && <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '3px 9px', borderRadius: 20, fontWeight: 700 }}>✅ CIM Delivered</span>}
+                      {b.teaserStatus === 'not_interested' && <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '3px 9px', borderRadius: 20, fontWeight: 700 }}>❌ Passed</span>}
+                      {b.ndaStatus === 'declined' && <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '3px 9px', borderRadius: 20, fontWeight: 700 }}>❌ NDA Declined</span>}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: b.teaserStatus === 'interested' ? 8 : 0 }}>
+                      <div style={{ fontSize: 11, color: COLORS.muted, width: 72, flexShrink: 0, fontWeight: 600 }}>Teaser</div>
+                      {b.teaserStatus === 'sent' ? (
                         <div style={{ display: 'flex', gap: 6 }}>
-                          <button onClick={() => setNdaResponse(i, 'signed')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#374151' }}>✍️ NDA Signed</button>
-                          <button onClick={() => setNdaResponse(i, 'declined')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: '1px solid #e5e7eb', background: '#fff', color: '#374151' }}>✕ Declined</button>
+                          <button onClick={() => setTeaserResponse(i, 'interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>👀 Interested</button>
+                          <button onClick={() => setTeaserResponse(i, 'not_interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Not Interested</button>
                         </div>
-                      ) : b.ndaStatus === 'signed' ? (
-                        <span style={{ fontSize: 11, background: '#f0f7ee', color: '#27500a', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>✍️ Signed — CIM sent via Zoho</span>
-                      ) : b.ndaStatus === 'declined' ? (
-                        <span style={{ fontSize: 11, background: '#fef2f2', color: '#a32d2d', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>Declined — Thank-you sent via Zoho</span>
+                      ) : b.teaserStatus === 'interested' ? (
+                        <span style={{ fontSize: 11, background: '#dbeafe', color: '#1e40af', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>👀 Interested — NDA sent</span>
+                      ) : b.teaserStatus === 'not_interested' ? (
+                        <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>Not interested</span>
                       ) : (
-                        <span style={{ fontSize: 11, color: '#9ca3af' }}>NDA sent — awaiting signature</span>
+                        <span style={{ fontSize: 11, color: COLORS.muted }}>Awaiting response</span>
                       )}
                     </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button onClick={() => setStep(2)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
-              <button onClick={() => setStep(4)} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 4 — Summary */}
-        {step === 4 && (
-          <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-              <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📊</div>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Deal Summary</div>
-                <div style={{ fontSize: 12, color: '#6b7280' }}>{dealName} — full pipeline overview</div>
+                    {b.teaserStatus === 'interested' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ fontSize: 11, color: COLORS.muted, width: 72, flexShrink: 0, fontWeight: 600 }}>NDA</div>
+                        {b.ndaStatus === 'sent' ? (
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button onClick={() => setNdaResponse(i, 'signed')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✍️ NDA Signed</button>
+                            <button onClick={() => setNdaResponse(i, 'declined')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Declined</button>
+                          </div>
+                        ) : b.ndaStatus === 'signed' ? (
+                          <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>✍️ Signed — CIM sent</span>
+                        ) : b.ndaStatus === 'declined' ? (
+                          <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>Declined</span>
+                        ) : (
+                          <span style={{ fontSize: 11, color: COLORS.muted }}>NDA sent — awaiting signature</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <button onClick={() => setStep(2)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
+                <button onClick={() => setStep(4)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8, marginBottom: '1.25rem' }}>
-              {[
-                { label: 'Buyers', value: buyers.length, bg: '#f8fafc', color: '#0f2548' },
-                { label: 'Teasers Sent', value: teaserSentCount, bg: '#e6f1fb', color: '#185fa5' },
-                { label: 'Interested', value: interestedCount, bg: '#f3e8ff', color: '#6b21a8' },
-                { label: 'NDA Signed', value: ndaSignedCount, bg: '#f0f7ee', color: '#27500a' },
-                { label: 'CIMs Sent', value: cimSentCount, bg: '#d1fae5', color: '#065f46' },
-              ].map(s => (
-                <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 10, color: s.color, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>{s.label}</div>
-                  <div style={{ fontSize: 24, fontWeight: 700, color: s.color }}>{s.value}</div>
+          )}
+
+          {/* Step 4 — Summary */}
+          {step === 4 && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
+                <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📊</div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Deal Summary</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>{dealName} — full pipeline overview</div>
                 </div>
-              ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
+                {[
+                  { label: 'Buyers', value: buyers.length, bg: '#f8fafc', color: COLORS.navy },
+                  { label: 'Sent', value: teaserSentCount, bg: '#dbeafe', color: '#1d4ed8' },
+                  { label: 'Interested', value: interestedCount, bg: '#ede9fe', color: '#6d28d9' },
+                  { label: 'NDA Signed', value: ndaSignedCount, bg: '#d1fae5', color: '#065f46' },
+                  { label: 'CIMs Sent', value: cimSentCount, bg: '#a7f3d0', color: '#065f46' },
+                ].map(s => (
+                  <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
+                    <div style={{ fontSize: 10, color: s.color, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 700 }}>{s.label}</div>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: s.color }}>{s.value}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, marginBottom: '1.25rem' }}>
+                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>Activity log</div>
+                {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted }}>No activity yet.</div>}
+                {buyers.map((b, i) => (
+                  <div key={i} style={{ fontSize: 12, lineHeight: 2.2, color: COLORS.text, borderBottom: i < buyers.length - 1 ? '1px solid #f1f5f9' : 'none', padding: '2px 0' }}>
+                    {b.cimStatus === 'sent' ? `✅ ${b.name} (${b.company}) — NDA signed, full CIM delivered` :
+                      b.ndaStatus === 'declined' ? `❌ ${b.name} (${b.company}) — NDA declined, thank-you sent` :
+                        b.ndaStatus === 'sent' ? `✍️ ${b.name} (${b.company}) — Interested, NDA sent` :
+                          b.teaserStatus === 'not_interested' ? `❌ ${b.name} (${b.company}) — Not interested, thank-you sent` :
+                            b.teaserStatus === 'sent' ? `📧 ${b.name} (${b.company}) — Teaser sent, awaiting response` :
+                              `⏳ ${b.name} (${b.company}) — Pending`}
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <button onClick={() => setStep(3)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
+                <button onClick={saveDeal} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Save & Back to Dashboard</button>
+              </div>
             </div>
-            <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 14px', border: '1px solid #e5e7eb', marginBottom: '1.25rem' }}>
-              <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>Activity log</div>
-              {buyers.length === 0 && <div style={{ fontSize: 12, color: '#9ca3af' }}>No activity yet.</div>}
-              {buyers.map((b, i) => (
-                <div key={i} style={{ fontSize: 12, lineHeight: 2.2, color: '#374151', borderBottom: i < buyers.length - 1 ? '1px solid #f3f4f6' : 'none', padding: '2px 0' }}>
-                  {b.cimStatus === 'sent' ? `✅ ${b.name} (${b.company}) — NDA signed, full CIM delivered via Zoho` :
-                    b.ndaStatus === 'declined' ? `❌ ${b.name} (${b.company}) — NDA declined, thank-you sent via Zoho` :
-                      b.ndaStatus === 'sent' ? `✍️ ${b.name} (${b.company}) — Interested, NDA sent via Zoho` :
-                        b.teaserStatus === 'not_interested' ? `❌ ${b.name} (${b.company}) — Not interested, thank-you sent via Zoho` :
-                          b.teaserStatus === 'sent' ? `📧 ${b.name} (${b.company}) — Teaser sent, awaiting response` :
-                            `⏳ ${b.name} (${b.company}) — Pending`}
-                </div>
-              ))}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button onClick={() => setStep(3)} style={{ background: 'transparent', border: '1px solid #e5e7eb', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: '#374151' }}>← Back</button>
-              <button onClick={saveDeal} style={{ background: '#0f2548', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Save & Back to Dashboard</button>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-        button:hover { opacity: 0.9; }
-        input:focus, textarea:focus { border-color: #2a5298 !important; }
+        * { box-sizing: border-box; }
+        body { margin: 0; }
+        button:active { transform: scale(0.97); }
       `}</style>
     </main>
   );

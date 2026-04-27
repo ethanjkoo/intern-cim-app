@@ -1,6 +1,7 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTemplates } from './context/TemplatesContext';
+import { sendZohoEmail, checkZohoConnection } from './lib/sendZohoEmail';
 
 type Buyer = {
   name: string;
@@ -52,7 +53,11 @@ export default function Home() {
   const [modal, setModal] = useState<Modal>(null);
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const [hoveredDeal, setHoveredDeal] = useState<number | null>(null);
-  const zohoConnected = false;
+  const [zohoConnected, setZohoConnected] = useState(false);
+  const [sendingTeaser, setSendingTeaser] = useState(false);
+  const [buyerLoading, setBuyerLoading] = useState<Record<number, boolean>>({});
+  const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [deals, setDeals] = useState<Deal[]>([
     {
@@ -107,6 +112,21 @@ export default function Home() {
   const [activeTemplate, setActiveTemplate] = useState<'teaser' | 'nda' | 'cim' | 'thankyou'>('teaser');
   const [company] = useState({ signature: 'Best regards,\nArdent Advisory Group' });
   const { templates, updateTemplate } = useTemplates();
+
+  // Zoho connection check on mount
+  useEffect(() => {
+    console.log('[Zoho] Checking connection status on mount...');
+    checkZohoConnection().then(res => {
+      console.log('[Zoho] Connection result:', res);
+      setZohoConnected(res.connected);
+    });
+  }, []);
+
+  const showToast = (msg: string, ok: boolean) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ msg, ok });
+    toastTimer.current = setTimeout(() => setToast(null), 4000);
+  };
 
   const steps = ['Upload Docs', 'Add Buyers', 'Send Teaser', 'NDA Tracking', 'Summary'];
   const stageConfig: Record<string, { label: string; color: string; bg: string; icon: string; pct: number }> = {
@@ -164,25 +184,107 @@ export default function Home() {
     setBuyerName(''); setBuyerEmail(''); setBuyerCompany('');
   };
 
-  const sendTeaser = () => {
-    setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' })));
-    setModal({ type: 'send_success', count: buyers.length });
+  const sendTeaser = async () => {
+    console.log(`[Zoho] Starting teaser send — deal: "${dealName}", buyers: ${buyers.length}`);
+    setSendingTeaser(true);
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const buyer of buyers) {
+      const { subject, body } = resolveTemplate('teaser', buyer.name);
+      console.log(`[Zoho] Sending teaser → ${buyer.name} <${buyer.email}>`);
+      console.log(`[Zoho]   Subject: ${subject}`);
+      const result = await sendZohoEmail({ emailType: 'teaser', buyer, dealName, subject, emailBody: body });
+      if (result.success) {
+        console.log(`[Zoho] ✓ Teaser sent to ${buyer.name}`);
+        successCount++;
+      } else {
+        console.error(`[Zoho] ✗ Teaser failed for ${buyer.name}:`, result.error);
+        failCount++;
+      }
+    }
+
+    setSendingTeaser(false);
+    if (failCount === 0) {
+      console.log(`[Zoho] All ${successCount} teasers sent successfully`);
+      setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' as const })));
+      setModal({ type: 'send_success', count: successCount });
+    } else {
+      console.error(`[Zoho] ${failCount}/${buyers.length} teaser(s) failed`);
+      if (successCount > 0) setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' as const })));
+      setModal({ type: 'send_error' });
+    }
   };
 
-  const setTeaserResponse = (i: number, response: 'interested' | 'not_interested') => {
-    setBuyers(prev => prev.map((b, idx) => {
-      if (idx !== i) return b;
-      if (response === 'interested') return { ...b, teaserStatus: 'interested', ndaStatus: 'sent' };
-      return { ...b, teaserStatus: 'not_interested' };
-    }));
+  const setTeaserResponse = async (i: number, response: 'interested' | 'not_interested') => {
+    const buyer = buyers[i];
+    setBuyerLoading(prev => ({ ...prev, [i]: true }));
+
+    if (response === 'interested') {
+      const { subject, body } = resolveTemplate('nda', buyer.name);
+      console.log(`[Zoho] Buyer interested — sending NDA → ${buyer.name} <${buyer.email}>`);
+      console.log(`[Zoho]   Subject: ${subject}`);
+      const result = await sendZohoEmail({ emailType: 'nda', buyer, dealName, subject, emailBody: body });
+      if (result.success) {
+        console.log(`[Zoho] ✓ NDA sent to ${buyer.name}`);
+        setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, teaserStatus: 'interested', ndaStatus: 'sent' } : b));
+        showToast(`NDA sent to ${buyer.name}`, true);
+      } else {
+        console.error(`[Zoho] ✗ NDA failed for ${buyer.name}:`, result.error);
+        showToast(`Failed to send NDA to ${buyer.name}: ${result.error}`, false);
+      }
+    } else {
+      const { subject, body } = resolveTemplate('thankyou', buyer.name);
+      console.log(`[Zoho] Buyer not interested — sending thank-you → ${buyer.name} <${buyer.email}>`);
+      console.log(`[Zoho]   Subject: ${subject}`);
+      const result = await sendZohoEmail({ emailType: 'thankyou', buyer, dealName, subject, emailBody: body });
+      if (result.success) {
+        console.log(`[Zoho] ✓ Thank-you sent to ${buyer.name}`);
+        showToast(`Thank-you email sent to ${buyer.name}`, true);
+      } else {
+        console.error(`[Zoho] ✗ Thank-you failed for ${buyer.name}:`, result.error);
+        showToast(`Failed to send thank-you to ${buyer.name}: ${result.error}`, false);
+      }
+      // Update state regardless so the UI reflects the response
+      setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, teaserStatus: 'not_interested' } : b));
+    }
+
+    setBuyerLoading(prev => ({ ...prev, [i]: false }));
   };
 
-  const setNdaResponse = (i: number, response: 'signed' | 'declined') => {
-    setBuyers(prev => prev.map((b, idx) => {
-      if (idx !== i) return b;
-      if (response === 'signed') return { ...b, ndaStatus: 'signed', cimStatus: 'sent' };
-      return { ...b, ndaStatus: 'declined' };
-    }));
+  const setNdaResponse = async (i: number, response: 'signed' | 'declined') => {
+    const buyer = buyers[i];
+    setBuyerLoading(prev => ({ ...prev, [i]: true }));
+
+    if (response === 'signed') {
+      const { subject, body } = resolveTemplate('cim', buyer.name);
+      console.log(`[Zoho] NDA signed — sending CIM → ${buyer.name} <${buyer.email}>`);
+      console.log(`[Zoho]   Subject: ${subject}`);
+      const result = await sendZohoEmail({ emailType: 'cim', buyer, dealName, subject, emailBody: body });
+      if (result.success) {
+        console.log(`[Zoho] ✓ CIM delivered to ${buyer.name}`);
+        setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, ndaStatus: 'signed', cimStatus: 'sent' } : b));
+        showToast(`CIM delivered to ${buyer.name}`, true);
+      } else {
+        console.error(`[Zoho] ✗ CIM failed for ${buyer.name}:`, result.error);
+        showToast(`Failed to send CIM to ${buyer.name}: ${result.error}`, false);
+      }
+    } else {
+      const { subject, body } = resolveTemplate('thankyou', buyer.name);
+      console.log(`[Zoho] NDA declined — sending thank-you → ${buyer.name} <${buyer.email}>`);
+      console.log(`[Zoho]   Subject: ${subject}`);
+      const result = await sendZohoEmail({ emailType: 'thankyou', buyer, dealName, subject, emailBody: body });
+      if (result.success) {
+        console.log(`[Zoho] ✓ Thank-you sent to ${buyer.name} (NDA declined)`);
+        showToast(`Thank-you email sent to ${buyer.name}`, true);
+      } else {
+        console.error(`[Zoho] ✗ Thank-you failed for ${buyer.name}:`, result.error);
+        showToast(`Failed to send thank-you to ${buyer.name}: ${result.error}`, false);
+      }
+      setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, ndaStatus: 'declined' } : b));
+    }
+
+    setBuyerLoading(prev => ({ ...prev, [i]: false }));
   };
 
   const resolveTemplate = (type: keyof typeof templates, bName?: string) => {
@@ -193,6 +295,29 @@ export default function Home() {
       .replace(/\[Signature\]/g, company.signature || '');
     return { subject: replace(t.subject), body: replace(t.body) };
   };
+
+  const Toast = () => !toast ? null : (
+    <div style={{
+      position: 'fixed', bottom: 28, left: '50%', transform: 'translateX(-50%)',
+      background: toast.ok ? '#064e3b' : '#7f1d1d',
+      color: '#fff', borderRadius: 10, padding: '11px 22px',
+      fontSize: 13, fontWeight: 500, zIndex: 3000,
+      boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
+      maxWidth: 460, textAlign: 'center', lineHeight: 1.5,
+      border: `1px solid ${toast.ok ? '#065f46' : '#991b1b'}`,
+    }}>
+      {toast.ok ? '✓ ' : '✗ '}{toast.msg}
+    </div>
+  );
+
+  const Spinner = ({ light = false }: { light?: boolean }) => (
+    <span style={{
+      width: 13, height: 13, display: 'inline-block',
+      border: `2px solid ${light ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.15)'}`,
+      borderTop: `2px solid ${light ? '#fff' : COLORS.navy}`,
+      borderRadius: '50%', animation: 'spin 0.7s linear infinite', flexShrink: 0,
+    }} />
+  );
 
   const NavBtn = ({ id, label, onClick }: { id: string; label: string; onClick: () => void }) => (
     <button
@@ -284,8 +409,11 @@ export default function Home() {
               This will send the teaser email and attachment to all {modal.count} buyers via Zoho. This cannot be undone.
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', color: COLORS.text, fontWeight: 500 }}>Cancel</button>
-              <button onClick={() => { sendTeaser(); }} style={{ background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Yes, Send Now</button>
+              <button onClick={() => setModal(null)} disabled={sendingTeaser} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: sendingTeaser ? 'not-allowed' : 'pointer', color: COLORS.text, fontWeight: 500, opacity: sendingTeaser ? 0.5 : 1 }}>Cancel</button>
+              <button onClick={sendTeaser} disabled={sendingTeaser} style={{ background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: sendingTeaser ? 'not-allowed' : 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, opacity: sendingTeaser ? 0.85 : 1 }}>
+                {sendingTeaser && <Spinner light />}
+                {sendingTeaser ? 'Sending…' : 'Yes, Send Now'}
+              </button>
             </div>
           </div>
         </div>
@@ -550,9 +678,11 @@ export default function Home() {
           </div>
         </div>
 
+        <Toast />
         <style>{`
           * { box-sizing: border-box; }
           body { margin: 0; }
+          @keyframes spin { to { transform: rotate(360deg); } }
         `}</style>
       </main>
     );
@@ -799,10 +929,14 @@ export default function Home() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: b.teaserStatus === 'interested' ? 8 : 0 }}>
                       <div style={{ fontSize: 11, color: COLORS.muted, width: 72, flexShrink: 0, fontWeight: 600 }}>Teaser</div>
                       {b.teaserStatus === 'sent' ? (
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button onClick={() => setTeaserResponse(i, 'interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>👀 Interested</button>
-                          <button onClick={() => setTeaserResponse(i, 'not_interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Not Interested</button>
-                        </div>
+                        buyerLoading[i] ? (
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending email…</span>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button onClick={() => setTeaserResponse(i, 'interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>👀 Interested</button>
+                            <button onClick={() => setTeaserResponse(i, 'not_interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Not Interested</button>
+                          </div>
+                        )
                       ) : b.teaserStatus === 'interested' ? (
                         <span style={{ fontSize: 11, background: '#dbeafe', color: '#1e40af', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>👀 Interested — NDA sent</span>
                       ) : b.teaserStatus === 'not_interested' ? (
@@ -815,10 +949,14 @@ export default function Home() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <div style={{ fontSize: 11, color: COLORS.muted, width: 72, flexShrink: 0, fontWeight: 600 }}>NDA</div>
                         {b.ndaStatus === 'sent' ? (
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button onClick={() => setNdaResponse(i, 'signed')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✍️ NDA Signed</button>
-                            <button onClick={() => setNdaResponse(i, 'declined')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Declined</button>
-                          </div>
+                          buyerLoading[i] ? (
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending email…</span>
+                          ) : (
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button onClick={() => setNdaResponse(i, 'signed')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✍️ NDA Signed</button>
+                              <button onClick={() => setNdaResponse(i, 'declined')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Declined</button>
+                            </div>
+                          )
                         ) : b.ndaStatus === 'signed' ? (
                           <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>✍️ Signed — CIM sent</span>
                         ) : b.ndaStatus === 'declined' ? (
@@ -885,10 +1023,12 @@ export default function Home() {
         </div>
       </div>
 
+      <Toast />
       <style>{`
         * { box-sizing: border-box; }
         body { margin: 0; }
         button:active { transform: scale(0.97); }
+        @keyframes spin { to { transform: rotate(360deg); } }
       `}</style>
     </main>
   );

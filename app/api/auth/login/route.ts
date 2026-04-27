@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  validateLoginInput,
+  isRateLimited,
+  recordAttempt,
+  getUserByUsername,
+  verifyPassword,
+  createSession,
+  seedAdminUser,
+} from '@/app/lib/auth';
+
+// Ensure the default admin exists on first request
+let seeded = false;
+function ensureSeeded() {
+  if (!seeded) { seedAdminUser(); seeded = true; }
+}
+
+const GENERIC_ERROR = 'Invalid username or password.';
+
+export async function POST(req: NextRequest) {
+  ensureSeeded();
+
+  // IP for rate limiting — trust x-forwarded-for only in production behind a proxy
+  const ip =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
+    req.headers.get('x-real-ip') ??
+    '127.0.0.1';
+
+  // Rate limit check
+  if (isRateLimited(ip)) {
+    return NextResponse.json(
+      { error: 'Too many login attempts. Please try again in 15 minutes.' },
+      { status: 429 }
+    );
+  }
+
+  // Parse and validate body
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+  }
+
+  if (typeof body !== 'object' || body === null) {
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+  }
+
+  const { username, password } = body as Record<string, unknown>;
+
+  const validationError = validateLoginInput(
+    String(username ?? ''),
+    String(password ?? '')
+  );
+  if (validationError) {
+    recordAttempt(ip, false);
+    return NextResponse.json({ error: validationError }, { status: 400 });
+  }
+
+  // Look up user — same timing path whether user exists or not (bcrypt dummy compare)
+  const user = getUserByUsername(String(username).trim().toLowerCase());
+
+  const dummyHash =
+    '$2a$12$invalidhashpaddingtoensureconstanttimingxxxxxxxxxxxxxxxxx';
+
+  const passwordMatch = user
+    ? verifyPassword(String(password), user.password_hash)
+    : verifyPassword(String(password), dummyHash); // dummy to prevent timing attack
+
+  if (!user || !passwordMatch) {
+    recordAttempt(ip, false);
+    // Uniform delay is handled by bcrypt cost factor
+    return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
+  }
+
+  // Create session
+  const token = createSession(user.id, ip);
+  recordAttempt(ip, true);
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const res = NextResponse.json({ ok: true });
+
+  res.cookies.set('session', token, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: isProd,
+    path: '/',
+    maxAge: 8 * 60 * 60, // 8 hours
+  });
+
+  return res;
+}

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { cookies, headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { TemplatesProvider } from './context/TemplatesContext';
+import { validateSession, seedAdminUser } from './lib/auth';
 import "./globals.css";
 
 const geistSans = Geist({
@@ -18,11 +21,30 @@ export const metadata: Metadata = {
   description: "CIM Deal Pipeline — Ardent Advisory Group",
 };
 
-export default function RootLayout({
+let seeded = false;
+
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  if (!seeded) { seedAdminUser(); seeded = true; }
+
+  const pathname = (await headers()).get('x-pathname') ?? '/';
+  const isPublicPath =
+    pathname === '/login' ||
+    pathname.startsWith('/api/auth/');
+
+  if (!isPublicPath) {
+    const cookieStore = await cookies();
+    const token = cookieStore.get('session')?.value;
+    const user = token ? validateSession(token) : null;
+
+    if (!user) {
+      redirect('/login');
+    }
+  }
+
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>

@@ -30,7 +30,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(params.id);
     const buyers = db.prepare('SELECT * FROM buyers WHERE deal_id = ?').all(params.id);
 
-    return NextResponse.json({ deal: { ...deal, buyers } });
+    return NextResponse.json({ deal: { ...(deal as object), buyers } });
   } catch (error) {
     return NextResponse.json({ error: 'Failed to update deal' }, { status: 500 });
   }

@@ -14,7 +14,7 @@ type SendEmailParams = {
 
 export async function sendZohoEmail(params: SendEmailParams): Promise<{ success: boolean; error?: string }> {
   try {
-    const res = await fetch('/api/zoho', {
+    const res = await fetch('/zoho', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
@@ -29,7 +29,7 @@ export async function sendZohoEmail(params: SendEmailParams): Promise<{ success:
 
 export async function checkZohoConnection(): Promise<{ connected: boolean; message: string }> {
   try {
-    const res = await fetch('/api/zoho');
+    const res = await fetch('/zoho');
     const data = await res.json();
     return data;
   } catch {

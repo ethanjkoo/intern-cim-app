@@ -1,10 +1,24 @@
+// Required .env.local variables:
+//
+//   ZOHO_CLIENT_ID       — from Zoho API Console (OAuth client)
+//   ZOHO_CLIENT_SECRET   — from Zoho API Console
+//   ZOHO_REFRESH_TOKEN   — obtained via Zoho OAuth flow (offline_access scope)
+//   ZOHO_FROM_EMAIL      — your Zoho CRM user email (shown in GET response)
+//   ZOHO_FROM_NAME       — display name for outgoing emails (default: Ardent Advisory Group)
+//
+//   RESEND_API_KEY       — from resend.com dashboard
+//   RESEND_FROM_EMAIL    — verified sender address in Resend (must match a verified domain)
+//                          e.g. deals@ardentadvisory.com
+//                          For initial testing only, use: onboarding@resend.dev
+//                          (Resend only delivers test emails to the account owner's address)
+
 import { NextRequest, NextResponse } from 'next/server';
+import { sendEmail } from '../lib/email';
 
 const ZOHO_CLIENT_ID = process.env.ZOHO_CLIENT_ID;
 const ZOHO_CLIENT_SECRET = process.env.ZOHO_CLIENT_SECRET;
 const ZOHO_REFRESH_TOKEN = process.env.ZOHO_REFRESH_TOKEN;
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
-const ZOHO_FROM_NAME = process.env.ZOHO_FROM_NAME || 'Ardent Advisory Group';
 
 async function getAccessToken(): Promise<string> {
   const res = await fetch('https://accounts.zoho.com/oauth/v2/token', {
@@ -18,95 +32,70 @@ async function getAccessToken(): Promise<string> {
     }),
   });
   const data = await res.json();
-  if (!data.access_token) throw new Error(`Failed to get Zoho access token: ${JSON.stringify(data)}`);
+  if (!data.access_token) throw new Error(`Failed to get access token: ${JSON.stringify(data)}`);
   return data.access_token;
-}
-
-async function getAccountId(accessToken: string): Promise<string> {
-  const res = await fetch('https://mail.zoho.com/api/accounts', {
-    headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
-  });
-  const data = await res.json();
-  if (!data.data || data.data.length === 0) throw new Error('No Zoho Mail accounts found');
-  return data.data[0].accountId;
-}
-
-async function sendEmail({
-  accessToken, accountId, to, subject, body,
-}: {
-  accessToken: string;
-  accountId: string;
-  to: string;
-  subject: string;
-  body: string;
-}) {
-  const res = await fetch(`https://mail.zoho.com/api/accounts/${accountId}/messages`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Zoho-oauthtoken ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      fromAddress: ZOHO_FROM_EMAIL,
-      toAddress: to,
-      subject,
-      content: body,
-      mailFormat: 'plaintext',
-    }),
-  });
-  const data = await res.json();
-  if (data.status?.code !== 200) throw new Error(`Failed to send email: ${JSON.stringify(data)}`);
-  return data;
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    if (!ZOHO_CLIENT_ID || !ZOHO_CLIENT_SECRET || !ZOHO_REFRESH_TOKEN || !ZOHO_FROM_EMAIL) {
-      return NextResponse.json(
-        { error: 'Zoho credentials not configured. Add them to .env.local' },
-        { status: 500 }
-      );
-    }
-    const body = await req.json();
-    const { emailType, buyer, dealName, subject, emailBody } = body;
-    if (!emailType || !buyer?.email || !subject || !emailBody) {
-      return NextResponse.json(
-        { error: 'Missing required fields' },
-        { status: 400 }
-      );
-    }
-    const accessToken = await getAccessToken();
-    const accountId = await getAccountId(accessToken);
-    await sendEmail({ accessToken, accountId, to: buyer.email, subject, body: emailBody });
-    console.log(`[Zoho] Sent ${emailType} to ${buyer.name} <${buyer.email}> — deal: ${dealName}`);
-    return NextResponse.json({ success: true, message: `${emailType} email sent to ${buyer.name}` });
-  } catch (error) {
-    console.error('[Zoho] Error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Unknown error' },
-      { status: 500 }
-    );
-  }
 }
 
 export async function GET() {
   try {
     if (!ZOHO_CLIENT_ID || !ZOHO_CLIENT_SECRET || !ZOHO_REFRESH_TOKEN || !ZOHO_FROM_EMAIL) {
-      return NextResponse.json({ connected: false, message: 'Zoho credentials not configured' });
+      return NextResponse.json({
+        connected: false,
+        message: 'Zoho credentials not configured — check .env.local',
+      });
     }
+
     const accessToken = await getAccessToken();
-    const accountId = await getAccountId(accessToken);
+
+    const res = await fetch('https://www.zohoapis.com/crm/v2/users?type=CurrentUser', {
+      headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
+    });
+
+    const data = await res.json();
+
+    if (!data.users?.[0]) {
+      throw new Error(`CRM connection failed: ${JSON.stringify(data)}`);
+    }
+
     return NextResponse.json({
       connected: true,
-      message: 'Zoho is connected and ready',
+      message: 'Zoho CRM is connected and ready',
       fromEmail: ZOHO_FROM_EMAIL,
-      fromName: ZOHO_FROM_NAME,
-      accountId,
+      user: data.users[0].full_name,
     });
+
   } catch (error) {
     return NextResponse.json({
       connected: false,
       message: error instanceof Error ? error.message : 'Connection failed',
     });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { emailType, buyer, dealName, subject, emailBody } = body;
+
+    if (!emailType || !buyer?.email || !subject || !emailBody) {
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    await sendEmail({
+      to: buyer.email,
+      toName: buyer.name,
+      subject,
+      body: emailBody,
+    });
+
+    console.log(`[Email] Sent ${emailType} to ${buyer.name} <${buyer.email}> — deal: ${dealName}`);
+    return NextResponse.json({ success: true, message: `${emailType} email sent to ${buyer.name}` });
+
+  } catch (error) {
+    console.error('[Email] Error:', error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : 'Unknown error' },
+      { status: 500 }
+    );
   }
 }

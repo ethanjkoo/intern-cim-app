@@ -4,7 +4,9 @@ import { useTemplates } from '../context/TemplatesContext';
 
 export default function Settings() {
   const [saved, setSaved] = useState(false);
-  const [activeTab, setActiveTab] = useState<'company' | 'templates'>('company');
+  const [activeTab, setActiveTab] = useState<'company' | 'templates' | 'integrations'>('company');
+  const [testEmailState, setTestEmailState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [testEmailMessage, setTestEmailMessage] = useState('');
   const [activeTemplate, setActiveTemplate] = useState<'teaser' | 'nda' | 'cim' | 'thankyou'>('teaser');
   const { templates, updateTemplate } = useTemplates();
 
@@ -21,9 +23,29 @@ export default function Settings() {
     setTimeout(() => setSaved(false), 3000);
   };
 
+  const handleTestEmail = async () => {
+    setTestEmailState('loading');
+    setTestEmailMessage('');
+    try {
+      const res = await fetch('/api/test-email', { method: 'POST' });
+      const data = await res.json();
+      if (data.success) {
+        setTestEmailState('success');
+        setTestEmailMessage(data.message);
+      } else {
+        setTestEmailState('error');
+        setTestEmailMessage(data.error || 'Unknown error');
+      }
+    } catch {
+      setTestEmailState('error');
+      setTestEmailMessage('Network error — could not reach the server');
+    }
+  };
+
   const tabs = [
     { id: 'company', label: '🏢 Company Info', sublabel: 'Branding & signature' },
     { id: 'templates', label: '✉️ Email Templates', sublabel: 'Customize emails' },
+    { id: 'integrations', label: '🔌 Integrations', sublabel: 'Test connections' },
   ];
 
   return (
@@ -126,6 +148,51 @@ export default function Settings() {
                     {company.phone && `\n${company.phone}`}
                     {company.website && `\n${company.website}`}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* Integrations Tab */}
+            {activeTab === 'integrations' && (
+              <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.5rem' }}>
+                  <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🔌</div>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Integrations</div>
+                    <div style={{ fontSize: 12, color: '#6b7280' }}>Verify your email pipeline is working</div>
+                  </div>
+                </div>
+
+                <div style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: '1.25rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: '#0f2548' }}>Email sending (Resend)</div>
+                      <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Sends a test message to ethanjkoo@gmail.com</div>
+                    </div>
+                    <button
+                      onClick={handleTestEmail}
+                      disabled={testEmailState === 'loading'}
+                      style={{
+                        background: testEmailState === 'loading' ? '#e5e7eb' : '#0f2548',
+                        color: testEmailState === 'loading' ? '#9ca3af' : '#fff',
+                        border: 'none', borderRadius: 8, padding: '9px 18px',
+                        fontSize: 13, fontWeight: 600, cursor: testEmailState === 'loading' ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {testEmailState === 'loading' ? 'Sending…' : 'Send test email'}
+                    </button>
+                  </div>
+
+                  {testEmailState === 'success' && (
+                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '10px 14px', fontSize: 13, color: '#166534', display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span>✓</span> {testEmailMessage}
+                    </div>
+                  )}
+                  {testEmailState === 'error' && (
+                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', fontSize: 13, color: '#991b1b', display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span>✗</span> {testEmailMessage}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

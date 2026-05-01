@@ -524,6 +524,7 @@ export default function Home() {
           </span>
         </div>
 
+        <NavBtn id="contacts" label="👤 Contacts" onClick={() => window.location.href = '/contacts'} />
         <NavBtn id="settings" label="⚙ Settings" onClick={() => window.location.href = '/settings'} />
         <NavBtn id="newdeal" label="+ New Deal" onClick={openNewDeal} />
 

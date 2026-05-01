@@ -1,16 +1,53 @@
 'use client';
 import React, { useState, useEffect, useRef } from 'react';
 import { useTemplates } from './context/TemplatesContext';
-import { sendZohoEmail, checkZohoConnection } from './lib/sendZohoEmail';
 
 type Buyer = {
+  id?: number;
   name: string;
   email: string;
   company: string;
   teaserStatus: 'pending' | 'sent' | 'interested' | 'not_interested';
   ndaStatus: 'none' | 'sent' | 'signed' | 'declined';
   cimStatus: 'none' | 'sent';
+  zohoRecordId?: string;
+  zohoModule?: string;
 };
+
+type CrmContact = { id: string; name: string; email: string; company: string; title: string; module: string };
+
+async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve((reader.result as string).split(',')[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function sendViaZoho(params: {
+  emailType: string;
+  buyer: Buyer;
+  dealName: string;
+  subject: string;
+  body: string;
+  file: File | null;
+}): Promise<{ success: boolean; error?: string }> {
+  const { emailType, buyer, dealName, subject, body, file } = params;
+  let fileBase64: string | undefined;
+  if (file) fileBase64 = await fileToBase64(file);
+  const res = await fetch('/zoho', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      emailType, buyer, dealName, subject, emailBody: body,
+      fileBase64, fileName: file?.name,
+      zohoRecordId: buyer.zohoRecordId,
+      zohoModule: buyer.zohoModule,
+    }),
+  });
+  return res.json();
+}
 
 type Deal = {
   id: number;
@@ -29,6 +66,7 @@ type Modal =
   | { type: 'send_success'; count: number }
   | { type: 'send_error' }
   | { type: 'email_templates' }
+  | { type: 'crm_picker' }
   | null;
 
 const COLORS = {
@@ -54,50 +92,13 @@ export default function Home() {
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const [hoveredDeal, setHoveredDeal] = useState<number | null>(null);
   const [zohoConnected, setZohoConnected] = useState(false);
+  const [quotaToday, setQuotaToday] = useState(0);
   const [sendingTeaser, setSendingTeaser] = useState(false);
   const [buyerLoading, setBuyerLoading] = useState<Record<number, boolean>>({});
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [deals, setDeals] = useState<Deal[]>([
-    {
-      id: 1,
-      name: 'Acme Manufacturing Co.',
-      teaserFile: 'Acme_Teaser.pdf',
-      cimFile: 'Acme_CIM.pdf',
-      ndaFile: 'Acme_NDA.pdf',
-      stage: 'nda',
-      createdAt: 'Apr 1, 2026',
-      buyers: [
-        { name: 'John Smith', email: 'jsmith@peqfund.com', company: 'PE Quality Fund', teaserStatus: 'interested', ndaStatus: 'signed', cimStatus: 'sent' },
-        { name: 'Sarah Lee', email: 'slee@capitalgroup.com', company: 'Capital Group', teaserStatus: 'interested', ndaStatus: 'sent', cimStatus: 'none' },
-        { name: 'Mike Torres', email: 'mtorres@horizonpe.com', company: 'Horizon PE', teaserStatus: 'not_interested', ndaStatus: 'none', cimStatus: 'none' },
-      ],
-    },
-    {
-      id: 2,
-      name: 'Riverstone Logistics',
-      teaserFile: '',
-      cimFile: '',
-      ndaFile: '',
-      stage: 'upload',
-      createdAt: 'Apr 5, 2026',
-      buyers: [],
-    },
-    {
-      id: 3,
-      name: 'Meridian Healthcare',
-      teaserFile: 'Meridian_Teaser.pdf',
-      cimFile: '',
-      ndaFile: 'Meridian_NDA.pdf',
-      stage: 'outreach',
-      createdAt: 'Apr 8, 2026',
-      buyers: [
-        { name: 'David Park', email: 'dpark@healthcap.com', company: 'HealthCap Ventures', teaserStatus: 'sent', ndaStatus: 'none', cimStatus: 'none' },
-        { name: 'Lisa Chen', email: 'lchen@medicorp.com', company: 'MediCorp', teaserStatus: 'interested', ndaStatus: 'sent', cimStatus: 'none' },
-      ],
-    },
-  ]);
+  const [deals, setDeals] = useState<Deal[]>([]);
 
   const [activeDeal, setActiveDeal] = useState<Deal | null>(null);
   const [step, setStep] = useState(0);
@@ -109,18 +110,140 @@ export default function Home() {
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerCompany, setBuyerCompany] = useState('');
-  const [activeTemplate, setActiveTemplate] = useState<'teaser' | 'nda' | 'cim' | 'thankyou'>('teaser');
   const [company] = useState({ signature: 'Best regards,\nArdent Advisory Group' });
-  const { templates, updateTemplate } = useTemplates();
+  const { templates } = useTemplates();
 
-  // Zoho connection check on mount
+  // CRM picker state
+  const [crmContacts, setCrmContacts] = useState<CrmContact[]>([]);
+  const [crmSearch, setCrmSearch] = useState('');
+  const [crmPage, setCrmPage] = useState(1);
+  const [crmHasMore, setCrmHasMore] = useState(false);
+  const [crmLoading, setCrmLoading] = useState(false);
+  const [crmSelected, setCrmSelected] = useState<Set<string>>(new Set());
+  const crmDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadDeals = async () => {
+    try {
+      const res = await fetch('/api/deals');
+      const data = await res.json();
+      const mapped: Deal[] = (data.deals || []).map((d: Record<string, unknown>) => ({
+        id: d.id as number,
+        name: d.name as string,
+        teaserFile: d.teaser_file as string,
+        cimFile: d.cim_file as string,
+        ndaFile: d.nda_file as string,
+        stage: d.stage as Deal['stage'],
+        createdAt: new Date((d.created_at as string).replace(' ', 'T'))
+          .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        buyers: ((d.buyers as Record<string, unknown>[]) || []).map((b) => ({
+          id: b.id as number,
+          name: b.name as string,
+          email: b.email as string,
+          company: b.company as string,
+          teaserStatus: b.teaser_status as Buyer['teaserStatus'],
+          ndaStatus: b.nda_status as Buyer['ndaStatus'],
+          cimStatus: b.cim_status as Buyer['cimStatus'],
+          zohoRecordId: b.zoho_record_id as string,
+          zohoModule: b.zoho_module as string,
+        })),
+      }));
+      setDeals(mapped);
+    } catch {
+      console.error('[DB] Failed to load deals');
+    }
+  };
+
   useEffect(() => {
-    console.log('[Zoho] Checking connection status on mount...');
-    checkZohoConnection().then(res => {
-      console.log('[Zoho] Connection result:', res);
-      setZohoConnected(res.connected);
-    });
+    loadDeals();
+    fetch('/zoho').then(r => r.json()).then(d => { setZohoConnected(d.connected ?? false); setQuotaToday(d.quotaToday ?? 0); }).catch(() => {});
   }, []);
+
+  const loadCrmContacts = async (pageNum: number, searchStr: string, append: boolean) => {
+    setCrmLoading(true);
+    try {
+      const params = new URLSearchParams({ per_page: '50', page: String(pageNum) });
+      if (searchStr) params.set('search', searchStr);
+      const res = await fetch(`/zoho/contacts?${params}`);
+      const data = await res.json();
+      const contacts: CrmContact[] = data.contacts || [];
+      setCrmContacts(prev => append ? [...prev, ...contacts] : contacts);
+      setCrmHasMore(data.hasMore ?? false);
+      setCrmPage(pageNum);
+    } catch {
+      console.error('[CRM] Failed to load contacts');
+    } finally {
+      setCrmLoading(false);
+    }
+  };
+
+  const ensureSaved = async (): Promise<{ dealId: number; currentBuyers: Buyer[] }> => {
+    const stageMap: Record<number, Deal['stage']> = { 0: 'upload', 1: 'upload', 2: 'outreach', 3: 'nda', 4: 'complete' };
+    const currentStage = stageMap[step];
+
+    if (activeDeal && activeDeal.id > 0) {
+      await fetch(`/api/deals/${activeDeal.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: dealName,
+          teaserFile: teaserFile?.name || activeDeal.teaserFile,
+          cimFile: cimFile?.name || activeDeal.cimFile,
+          ndaFile: ndaFile?.name || activeDeal.ndaFile,
+          stage: currentStage,
+        }),
+      });
+      // Save any buyers added since last save (those without an id)
+      const updatedBuyers: Buyer[] = [];
+      for (const buyer of buyers) {
+        if (!buyer.id) {
+          const br = await fetch('/api/buyers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dealId: activeDeal.id, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
+          });
+          const bd = await br.json();
+          updatedBuyers.push({ ...buyer, id: bd.buyer.id });
+        } else {
+          updatedBuyers.push(buyer);
+        }
+      }
+      setBuyers(updatedBuyers);
+      return { dealId: activeDeal.id, currentBuyers: updatedBuyers };
+    } else {
+      const res = await fetch('/api/deals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: dealName || 'Untitled Deal',
+          teaserFile: teaserFile?.name || '',
+          cimFile: cimFile?.name || '',
+          ndaFile: ndaFile?.name || '',
+        }),
+      });
+      const data = await res.json();
+      const newId: number = data.deal.id;
+      const savedBuyers: Buyer[] = [];
+      for (const buyer of buyers) {
+        const br = await fetch('/api/buyers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dealId: newId, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
+        });
+        const bd = await br.json();
+        savedBuyers.push({ ...buyer, id: bd.buyer.id });
+      }
+      const newDeal: Deal = {
+        id: newId, name: dealName || 'Untitled Deal',
+        teaserFile: teaserFile?.name || '', cimFile: cimFile?.name || '', ndaFile: ndaFile?.name || '',
+        stage: currentStage,
+        createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        buyers: savedBuyers,
+      };
+      setActiveDeal(newDeal);
+      setBuyers(savedBuyers);
+      return { dealId: newId, currentBuyers: savedBuyers };
+    }
+  };
 
   const showToast = (msg: string, ok: boolean) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -149,33 +272,22 @@ export default function Home() {
 
   const openExistingDeal = (deal: Deal) => {
     setActiveDeal(deal); setDealName(deal.name); setBuyers(deal.buyers);
+    setTeaserFile(null); setCimFile(null); setNdaFile(null);
     const stageMap: Record<string, number> = { upload: 0, outreach: 2, nda: 3, complete: 4 };
     setStep(stageMap[deal.stage] || 0);
     setView('deal');
   };
 
-  const saveDeal = () => {
-    const stageMap: Record<number, Deal['stage']> = { 0: 'upload', 1: 'upload', 2: 'outreach', 3: 'nda', 4: 'complete' };
-    if (activeDeal) {
-      setDeals(prev => prev.map(d => d.id === activeDeal.id ? {
-        ...d, name: dealName, buyers, stage: stageMap[step],
-        teaserFile: teaserFile?.name || d.teaserFile,
-        cimFile: cimFile?.name || d.cimFile,
-        ndaFile: ndaFile?.name || d.ndaFile,
-      } : d));
-    } else {
-      setDeals(prev => [...prev, {
-        id: Date.now(), name: dealName || 'Untitled Deal',
-        teaserFile: teaserFile?.name || '', cimFile: cimFile?.name || '', ndaFile: ndaFile?.name || '',
-        stage: stageMap[step], buyers,
-        createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      }]);
-    }
+  const saveDeal = async () => {
+    await ensureSaved();
     setView('dashboard');
+    await loadDeals();
   };
 
-  const deleteDeal = (id: number) => {
-    if (confirm('Delete this deal?')) setDeals(prev => prev.filter(d => d.id !== id));
+  const deleteDeal = async (id: number) => {
+    if (!confirm('Delete this deal?')) return;
+    if (id > 0) await fetch(`/api/deals/${id}`, { method: 'DELETE' });
+    await loadDeals();
   };
 
   const addBuyer = () => {
@@ -185,32 +297,31 @@ export default function Home() {
   };
 
   const sendTeaser = async () => {
-    console.log(`[Zoho] Starting teaser send — deal: "${dealName}", buyers: ${buyers.length}`);
     setSendingTeaser(true);
     let successCount = 0;
     let failCount = 0;
 
-    for (const buyer of buyers) {
+    const { dealId, currentBuyers } = await ensureSaved();
+
+    for (const buyer of currentBuyers) {
       const { subject, body } = resolveTemplate('teaser', buyer.name);
-      console.log(`[Zoho] Sending teaser → ${buyer.name} <${buyer.email}>`);
-      console.log(`[Zoho]   Subject: ${subject}`);
-      const result = await sendZohoEmail({ emailType: 'teaser', buyer, dealName, subject, emailBody: body });
+      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealName, subject, body, file: teaserFile });
       if (result.success) {
-        console.log(`[Zoho] ✓ Teaser sent to ${buyer.name}`);
+        if (buyer.id) {
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) });
+          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_sent', details: buyer.email }) });
+        }
         successCount++;
       } else {
-        console.error(`[Zoho] ✗ Teaser failed for ${buyer.name}:`, result.error);
         failCount++;
       }
     }
 
     setSendingTeaser(false);
     if (failCount === 0) {
-      console.log(`[Zoho] All ${successCount} teasers sent successfully`);
       setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' as const })));
       setModal({ type: 'send_success', count: successCount });
     } else {
-      console.error(`[Zoho] ${failCount}/${buyers.length} teaser(s) failed`);
       if (successCount > 0) setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' as const })));
       setModal({ type: 'send_error' });
     }
@@ -218,34 +329,34 @@ export default function Home() {
 
   const setTeaserResponse = async (i: number, response: 'interested' | 'not_interested') => {
     const buyer = buyers[i];
+    const dealId = activeDeal?.id ?? 0;
     setBuyerLoading(prev => ({ ...prev, [i]: true }));
 
     if (response === 'interested') {
       const { subject, body } = resolveTemplate('nda', buyer.name);
-      console.log(`[Zoho] Buyer interested — sending NDA → ${buyer.name} <${buyer.email}>`);
-      console.log(`[Zoho]   Subject: ${subject}`);
-      const result = await sendZohoEmail({ emailType: 'nda', buyer, dealName, subject, emailBody: body });
+      const result = await sendViaZoho({ emailType: 'nda', buyer, dealName, subject, body, file: ndaFile });
       if (result.success) {
-        console.log(`[Zoho] ✓ NDA sent to ${buyer.name}`);
+        if (buyer.id) {
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'interested', ndaStatus: 'sent' }) });
+          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'nda_sent', details: buyer.email }) });
+        }
         setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, teaserStatus: 'interested', ndaStatus: 'sent' } : b));
         showToast(`NDA sent to ${buyer.name}`, true);
       } else {
-        console.error(`[Zoho] ✗ NDA failed for ${buyer.name}:`, result.error);
         showToast(`Failed to send NDA to ${buyer.name}: ${result.error}`, false);
       }
     } else {
       const { subject, body } = resolveTemplate('thankyou', buyer.name);
-      console.log(`[Zoho] Buyer not interested — sending thank-you → ${buyer.name} <${buyer.email}>`);
-      console.log(`[Zoho]   Subject: ${subject}`);
-      const result = await sendZohoEmail({ emailType: 'thankyou', buyer, dealName, subject, emailBody: body });
+      const result = await sendViaZoho({ emailType: 'thankyou', buyer, dealName, subject, body, file: null });
       if (result.success) {
-        console.log(`[Zoho] ✓ Thank-you sent to ${buyer.name}`);
+        if (buyer.id) {
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'not_interested' }) });
+          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'not_interested', details: buyer.email }) });
+        }
         showToast(`Thank-you email sent to ${buyer.name}`, true);
       } else {
-        console.error(`[Zoho] ✗ Thank-you failed for ${buyer.name}:`, result.error);
         showToast(`Failed to send thank-you to ${buyer.name}: ${result.error}`, false);
       }
-      // Update state regardless so the UI reflects the response
       setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, teaserStatus: 'not_interested' } : b));
     }
 
@@ -254,31 +365,32 @@ export default function Home() {
 
   const setNdaResponse = async (i: number, response: 'signed' | 'declined') => {
     const buyer = buyers[i];
+    const dealId = activeDeal?.id ?? 0;
     setBuyerLoading(prev => ({ ...prev, [i]: true }));
 
     if (response === 'signed') {
       const { subject, body } = resolveTemplate('cim', buyer.name);
-      console.log(`[Zoho] NDA signed — sending CIM → ${buyer.name} <${buyer.email}>`);
-      console.log(`[Zoho]   Subject: ${subject}`);
-      const result = await sendZohoEmail({ emailType: 'cim', buyer, dealName, subject, emailBody: body });
+      const result = await sendViaZoho({ emailType: 'cim', buyer, dealName, subject, body, file: cimFile });
       if (result.success) {
-        console.log(`[Zoho] ✓ CIM delivered to ${buyer.name}`);
+        if (buyer.id) {
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ndaStatus: 'signed', cimStatus: 'sent' }) });
+          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'cim_sent', details: buyer.email }) });
+        }
         setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, ndaStatus: 'signed', cimStatus: 'sent' } : b));
         showToast(`CIM delivered to ${buyer.name}`, true);
       } else {
-        console.error(`[Zoho] ✗ CIM failed for ${buyer.name}:`, result.error);
         showToast(`Failed to send CIM to ${buyer.name}: ${result.error}`, false);
       }
     } else {
       const { subject, body } = resolveTemplate('thankyou', buyer.name);
-      console.log(`[Zoho] NDA declined — sending thank-you → ${buyer.name} <${buyer.email}>`);
-      console.log(`[Zoho]   Subject: ${subject}`);
-      const result = await sendZohoEmail({ emailType: 'thankyou', buyer, dealName, subject, emailBody: body });
+      const result = await sendViaZoho({ emailType: 'thankyou', buyer, dealName, subject, body, file: null });
       if (result.success) {
-        console.log(`[Zoho] ✓ Thank-you sent to ${buyer.name} (NDA declined)`);
+        if (buyer.id) {
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ndaStatus: 'declined' }) });
+          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'nda_declined', details: buyer.email }) });
+        }
         showToast(`Thank-you email sent to ${buyer.name}`, true);
       } else {
-        console.error(`[Zoho] ✗ Thank-you failed for ${buyer.name}:`, result.error);
         showToast(`Failed to send thank-you to ${buyer.name}: ${result.error}`, false);
       }
       setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, ndaStatus: 'declined' } : b));
@@ -326,7 +438,7 @@ export default function Home() {
       onMouseLeave={() => setHoveredNav(null)}
       style={{
         background: hoveredNav === id ? COLORS.navyMid : 'transparent',
-        border: `1px solid ${hoveredNav === id ? COLORS.accentLight : '#2a4a7f'}`,
+        border: `1px solid ${hoveredNav === id ? COLORS.accentLight : '#214179'}`,
         borderRadius: 6,
         padding: hoveredNav === id ? '7px 16px' : '6px 14px',
         fontSize: 12,
@@ -469,6 +581,92 @@ export default function Home() {
               <a href="/settings?tab=templates" style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}>
                 Go to Settings →
               </a>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (modal.type === 'crm_picker') {
+      const addSelected = () => {
+        const toAdd = crmContacts
+          .filter(c => crmSelected.has(c.email) && c.email)
+          .filter(c => !buyers.some(b => b.email === c.email))
+          .map(c => ({ name: c.name, email: c.email, company: c.company, teaserStatus: 'pending' as const, ndaStatus: 'none' as const, cimStatus: 'none' as const, zohoRecordId: c.id, zohoModule: c.module }));
+        setBuyers(prev => [...prev, ...toAdd]);
+        setCrmSelected(new Set());
+        if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current);
+        setModal(null);
+      };
+
+      const handleCrmSearch = (val: string) => {
+        setCrmSearch(val);
+        if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current);
+        crmDebounceRef.current = setTimeout(() => loadCrmContacts(1, val, false), 400);
+      };
+
+      const toggleSelect = (email: string) => {
+        setCrmSelected(prev => {
+          const next = new Set(prev);
+          next.has(email) ? next.delete(email) : next.add(email);
+          return next;
+        });
+      };
+
+      return (
+        <div style={overlayStyle} onClick={() => { if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current); setModal(null); }}>
+          <div style={{ ...boxStyle, maxWidth: 600 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Add from CRM</div>
+                <div style={{ fontSize: 12, color: COLORS.muted }}>Select contacts from Zoho CRM</div>
+              </div>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8 }}>✕</button>
+            </div>
+
+            <input
+              value={crmSearch}
+              onChange={e => handleCrmSearch(e.target.value)}
+              placeholder="Search by name, email, or company…"
+              style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', marginBottom: '0.75rem', boxSizing: 'border-box' }}
+            />
+
+            <div style={{ maxHeight: 340, overflowY: 'auto', border: `1px solid ${COLORS.border}`, borderRadius: 10, marginBottom: '0.75rem' }}>
+              {crmLoading && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>Loading…</div>}
+              {!crmLoading && crmContacts.length === 0 && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>No contacts found</div>}
+              {!crmLoading && crmContacts.map(c => {
+                const selected = crmSelected.has(c.email);
+                const already = buyers.some(b => b.email === c.email);
+                return (
+                  <div key={c.id}
+                    onClick={() => !already && toggleSelect(c.email)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: `1px solid #f8fafc`, background: selected ? '#eff6ff' : '#fff', cursor: already ? 'not-allowed' : 'pointer', opacity: already ? 0.5 : 1 }}>
+                    <input type="checkbox" checked={selected} readOnly disabled={already} style={{ width: 15, height: 15, accentColor: COLORS.accent, flexShrink: 0 }} />
+                    <div style={{ width: 30, height: 30, borderRadius: 7, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
+                      {c.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{c.name}{already && <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400, marginLeft: 6 }}>(already added)</span>}</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted }}>{c.company}{c.company && c.email && ' · '}{c.email}</div>
+                    </div>
+                  </div>
+                );
+              })}
+              {!crmLoading && crmHasMore && (
+                <div style={{ padding: '10px', textAlign: 'center' }}>
+                  <button onClick={() => loadCrmContacts(crmPage + 1, crmSearch, true)} style={{ fontSize: 12, padding: '6px 16px', borderRadius: 7, border: `1px solid ${COLORS.border}`, background: '#fff', color: COLORS.navy, cursor: 'pointer' }}>Load more</button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 12, color: COLORS.muted }}>{crmSelected.size > 0 ? `${crmSelected.size} selected` : 'No contacts selected'}</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>Cancel</button>
+                <button onClick={addSelected} disabled={crmSelected.size === 0} style={{ background: crmSelected.size > 0 ? COLORS.accent : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: crmSelected.size > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+                  Add {crmSelected.size > 0 ? crmSelected.size : ''} Selected
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -788,12 +986,19 @@ export default function Home() {
           {/* Step 1 — Add Buyers */}
           {step === 1 && (
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-                <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>👥</div>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Add Buyers</div>
-                  <div style={{ fontSize: 12, color: COLORS.muted }}>Add potential buyers who will receive the teaser</div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>👥</div>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Add Buyers</div>
+                    <div style={{ fontSize: 12, color: COLORS.muted }}>Add potential buyers who will receive the teaser</div>
+                  </div>
                 </div>
+                <button
+                  onClick={() => { setCrmSearch(''); setCrmSelected(new Set()); setModal({ type: 'crm_picker' }); loadCrmContacts(1, '', false); }}
+                  style={{ fontSize: 12, padding: '8px 14px', borderRadius: 8, border: `1px solid ${COLORS.accent}`, background: '#eff6ff', color: COLORS.accent, cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  👤 Add from CRM
+                </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
                 {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, padding: '8px 0' }}>No buyers added yet.</div>}
@@ -851,6 +1056,10 @@ export default function Home() {
                   <span>⚠️</span><span>Zoho not connected — emails won't send until credentials are configured in Settings.</span>
                 </div>
               )}
+              <div style={{ background: quotaToday >= 90 ? '#fef3c7' : '#f0fdf4', border: `1px solid ${quotaToday >= 90 ? '#fcd34d' : '#bbf7d0'}`, borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: quotaToday >= 90 ? '#92400e' : '#166534', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span>{quotaToday >= 90 ? '⚠️' : '📊'} <strong>{quotaToday} / 100</strong> emails sent today via Zoho</span>
+                {buyers.length + quotaToday > 100 && <span style={{ fontWeight: 600 }}>Sending {buyers.length} would exceed the daily limit</span>}
+              </div>
               <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, marginBottom: '1rem' }}>
                 <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>Email summary</div>
                 <div style={{ fontSize: 12, color: COLORS.text, lineHeight: 1.8 }}>

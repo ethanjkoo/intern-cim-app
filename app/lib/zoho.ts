@@ -1,4 +1,13 @@
+let cachedToken: string | null = null;
+let tokenExpiry: number | null = null;
+
 export async function getZohoAccessToken(): Promise<string> {
+  if (cachedToken && tokenExpiry && Date.now() < tokenExpiry - 300000) {
+    console.log('[Zoho] Using cached token');
+    return cachedToken;
+  }
+  console.log('[Zoho] Fetching new token');
+
   const clientId = process.env.ZOHO_CLIENT_ID;
   const clientSecret = process.env.ZOHO_CLIENT_SECRET;
   const refreshToken = process.env.ZOHO_REFRESH_TOKEN;
@@ -20,5 +29,8 @@ export async function getZohoAccessToken(): Promise<string> {
 
   const data = await res.json();
   if (!data.access_token) throw new Error(`Zoho auth failed: ${JSON.stringify(data)}`);
-  return data.access_token;
+
+  cachedToken = data.access_token;
+  tokenExpiry = Date.now() + 55 * 60 * 1000;
+  return cachedToken!;
 }

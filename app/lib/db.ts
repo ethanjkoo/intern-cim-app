@@ -81,4 +81,15 @@ function initializeSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
     CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip, attempted_at);
   `);
+
+  // Safe column migrations
+  try { db.exec("ALTER TABLE buyers ADD COLUMN zoho_record_id TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE buyers ADD COLUMN zoho_module TEXT DEFAULT 'Contacts'"); } catch {}
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS email_quota (
+      date TEXT NOT NULL UNIQUE,
+      sent_count INTEGER NOT NULL DEFAULT 0
+    );
+  `);
 }

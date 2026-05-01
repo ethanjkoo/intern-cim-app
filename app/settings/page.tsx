@@ -166,8 +166,8 @@ export default function Settings() {
                 <div style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: '1.25rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                     <div>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: '#0f2548' }}>Email sending (Resend)</div>
-                      <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Sends a test message to ethanjkoo@gmail.com</div>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: '#0f2548' }}>Zoho CRM Connection</div>
+                      <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Verifies OAuth token and CRM access</div>
                     </div>
                     <button
                       onClick={handleTestEmail}
@@ -179,7 +179,7 @@ export default function Settings() {
                         fontSize: 13, fontWeight: 600, cursor: testEmailState === 'loading' ? 'not-allowed' : 'pointer',
                       }}
                     >
-                      {testEmailState === 'loading' ? 'Sending…' : 'Send test email'}
+                      {testEmailState === 'loading' ? 'Testing…' : 'Test Zoho Connection'}
                     </button>
                   </div>
 

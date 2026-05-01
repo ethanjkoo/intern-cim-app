@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getZohoAccessToken } from '@/app/lib/zoho';
 
 export type ZohoContact = {
@@ -7,36 +7,59 @@ export type ZohoContact = {
   email: string;
   company: string;
   title: string;
+  module: string;
 };
 
-export async function GET() {
+function parseContact(c: Record<string, unknown>): ZohoContact {
+  return {
+    id: c.id as string,
+    name: (c.Full_Name as string) ?? '—',
+    email: (c.Email as string) ?? '',
+    company: typeof c.Account_Name === 'object' && c.Account_Name !== null
+      ? (c.Account_Name as { name: string }).name
+      : (c.Account_Name as string) ?? '',
+    title: (c.Title as string) ?? '',
+    module: 'Contacts',
+  };
+}
+
+export async function GET(req: NextRequest) {
   try {
+    const { searchParams } = new URL(req.url);
+    const search   = searchParams.get('search') || '';
+    const industry = searchParams.get('industry') || '';
+    const page     = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const perPage  = Math.min(200, Math.max(1, parseInt(searchParams.get('per_page') || '50', 10)));
+
     const accessToken = await getZohoAccessToken();
 
-    const res = await fetch(
-      'https://www.zohoapis.com/crm/v2/Contacts' +
-        '?fields=Full_Name,Email,Account_Name,Title' +
-        '&per_page=200' +
-        '&sort_by=Full_Name&sort_order=asc',
-      { headers: { Authorization: `Zoho-oauthtoken ${accessToken}` } }
-    );
+    const fields = 'Full_Name,Email,Account_Name,Title';
+    let base: string;
 
-    const data = await res.json();
-    console.log(`[Zoho CRM] Contacts fetch — status: ${res.status}, count: ${data.data?.length ?? 0}`);
-
-    if (!data.data) {
-      return NextResponse.json({ contacts: [] });
+    if (industry) {
+      base = `https://www.zohoapis.com/crm/v2/Contacts/search?criteria=(Industry:equals:${encodeURIComponent(industry)})&fields=${fields}`;
+    } else if (search) {
+      base = `https://www.zohoapis.com/crm/v2/Contacts/search?word=${encodeURIComponent(search)}&fields=${fields}`;
+    } else {
+      base = `https://www.zohoapis.com/crm/v2/Contacts?fields=${fields}&sort_by=Full_Name&sort_order=asc`;
     }
 
-    const contacts: ZohoContact[] = data.data.map((c: Record<string, string>) => ({
-      id: c.id,
-      name: c.Full_Name ?? '—',
-      email: c.Email ?? '',
-      company: c.Account_Name ?? '',
-      title: c.Title ?? '',
-    }));
+    const url = `${base}&per_page=${perPage}&page=${page}`;
 
-    return NextResponse.json({ contacts });
+    const res = await fetch(url, {
+      headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
+    });
+    const data = await res.json();
+
+    if (!data.data?.length) {
+      return NextResponse.json({ contacts: [], hasMore: false });
+    }
+
+    const contacts = data.data.map(parseContact);
+    const hasMore = data.info?.more_records === true;
+
+    console.log(`[Zoho CRM] Contacts — page ${page}, search "${search}", industry "${industry}", count ${contacts.length}, hasMore ${hasMore}`);
+    return NextResponse.json({ contacts, hasMore });
   } catch (error) {
     console.error('[Zoho CRM] Contacts error:', error);
     return NextResponse.json(

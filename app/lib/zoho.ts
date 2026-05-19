@@ -1,12 +1,15 @@
-let cachedToken: string | null = null;
-let tokenExpiry: number | null = null;
+// Token is stored on the global object so it survives Next.js hot-module reloads in dev
+const g = global as typeof globalThis & {
+  _zohoToken: string | null;
+  _zohoTokenExpiry: number | null;
+};
+g._zohoToken ??= null;
+g._zohoTokenExpiry ??= null;
 
 export async function getZohoAccessToken(): Promise<string> {
-  if (cachedToken && tokenExpiry && Date.now() < tokenExpiry - 300000) {
-    console.log('[Zoho] Using cached token');
-    return cachedToken;
+  if (g._zohoToken && g._zohoTokenExpiry && Date.now() < g._zohoTokenExpiry - 300000) {
+    return g._zohoToken;
   }
-  console.log('[Zoho] Fetching new token');
 
   const clientId = process.env.ZOHO_CLIENT_ID;
   const clientSecret = process.env.ZOHO_CLIENT_SECRET;
@@ -16,6 +19,7 @@ export async function getZohoAccessToken(): Promise<string> {
     throw new Error('Zoho credentials not configured — check .env.local');
   }
 
+  console.log('[Zoho] Refreshing access token');
   const res = await fetch('https://accounts.zoho.com/oauth/v2/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -30,7 +34,7 @@ export async function getZohoAccessToken(): Promise<string> {
   const data = await res.json();
   if (!data.access_token) throw new Error(`Zoho auth failed: ${JSON.stringify(data)}`);
 
-  cachedToken = data.access_token;
-  tokenExpiry = Date.now() + 55 * 60 * 1000;
-  return cachedToken!;
+  g._zohoToken = data.access_token;
+  g._zohoTokenExpiry = Date.now() + 55 * 60 * 1000;
+  return g._zohoToken!;
 }

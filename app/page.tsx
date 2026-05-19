@@ -1,6 +1,6 @@
 'use client';
-import React, { useState, useEffect, useRef } from 'react';
-import { useTemplates } from './context/TemplatesContext';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useTemplates, type Templates } from './context/TemplatesContext';
 
 type Buyer = {
   id?: number;
@@ -12,9 +12,27 @@ type Buyer = {
   cimStatus: 'none' | 'sent';
   zohoRecordId?: string;
   zohoModule?: string;
+  lastReplyAt?: string;
+  replyType?: 'signed' | 'redlined' | 'declined' | '';
 };
 
 type CrmContact = { id: string; name: string; email: string; company: string; title: string; module: string };
+
+function mapBuyer(b: Record<string, unknown>): Buyer {
+  return {
+    id: b.id as number,
+    name: b.name as string,
+    email: b.email as string,
+    company: b.company as string,
+    teaserStatus: b.teaser_status as Buyer['teaserStatus'],
+    ndaStatus: b.nda_status as Buyer['ndaStatus'],
+    cimStatus: b.cim_status as Buyer['cimStatus'],
+    zohoRecordId: b.zoho_record_id as string,
+    zohoModule: b.zoho_module as string,
+    lastReplyAt: b.last_reply_at as string,
+    replyType: ((b.reply_type as string) || '') as Buyer['replyType'],
+  };
+}
 
 async function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -28,20 +46,22 @@ async function fileToBase64(file: File): Promise<string> {
 async function sendViaZoho(params: {
   emailType: string;
   buyer: Buyer;
+  dealId: number;
   dealName: string;
   subject: string;
   body: string;
-  file: File | null;
+  files: (File | null)[];
 }): Promise<{ success: boolean; error?: string }> {
-  const { emailType, buyer, dealName, subject, body, file } = params;
-  let fileBase64: string | undefined;
-  if (file) fileBase64 = await fileToBase64(file);
+  const { emailType, buyer, dealId, dealName, subject, body, files } = params;
+  const validFiles = files.filter((f): f is File => !!f);
+  const filesBase64 = await Promise.all(validFiles.map(fileToBase64));
+  const fileNames   = validFiles.map(f => f.name);
   const res = await fetch('/zoho', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      emailType, buyer, dealName, subject, emailBody: body,
-      fileBase64, fileName: file?.name,
+      emailType, buyer, dealId, dealName, subject, emailBody: body,
+      filesBase64, fileNames,
       zohoRecordId: buyer.zohoRecordId,
       zohoModule: buyer.zohoModule,
     }),
@@ -62,6 +82,7 @@ type Deal = {
 
 type Modal =
   | { type: 'email_preview'; emailType: 'teaser' | 'nda' | 'cim' | 'thankyou'; buyerIndex?: number }
+  | { type: 'compose'; emailType: keyof Templates; buyerIndex: number }
   | { type: 'send_confirm'; count: number }
   | { type: 'send_success'; count: number }
   | { type: 'send_error' }
@@ -89,12 +110,18 @@ const COLORS = {
 export default function Home() {
   const [view, setView] = useState<'dashboard' | 'deal'>('dashboard');
   const [modal, setModal] = useState<Modal>(null);
-  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
-  const [hoveredDeal, setHoveredDeal] = useState<number | null>(null);
   const [zohoConnected, setZohoConnected] = useState(false);
   const [quotaToday, setQuotaToday] = useState(0);
   const [sendingTeaser, setSendingTeaser] = useState(false);
+  const [teaserSelected, setTeaserSelected] = useState<Set<string>>(new Set());
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [resendingAll, setResendingAll] = useState(false);
   const [buyerLoading, setBuyerLoading] = useState<Record<number, boolean>>({});
+  const [replyingNda, setReplyingNda] = useState<Record<number, boolean>>({});
+  const [composeSubject, setComposeSubject] = useState('');
+  const [composeBody, setComposeBody] = useState('');
+  const [composeExtraFile, setComposeExtraFile] = useState<File | null>(null);
+  const [composeSending, setComposeSending] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -110,7 +137,7 @@ export default function Home() {
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerCompany, setBuyerCompany] = useState('');
-  const [company] = useState({ signature: 'Best regards,\nArdent Advisory Group' });
+  const company = { signature: 'Best regards,\nArdent Advisory Group' };
   const { templates } = useTemplates();
 
   // CRM picker state
@@ -121,6 +148,7 @@ export default function Home() {
   const [crmLoading, setCrmLoading] = useState(false);
   const [crmSelected, setCrmSelected] = useState<Set<string>>(new Set());
   const crmDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const crmListRef = useRef<HTMLDivElement>(null);
 
   const loadDeals = async () => {
     try {
@@ -135,17 +163,7 @@ export default function Home() {
         stage: d.stage as Deal['stage'],
         createdAt: new Date((d.created_at as string).replace(' ', 'T'))
           .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        buyers: ((d.buyers as Record<string, unknown>[]) || []).map((b) => ({
-          id: b.id as number,
-          name: b.name as string,
-          email: b.email as string,
-          company: b.company as string,
-          teaserStatus: b.teaser_status as Buyer['teaserStatus'],
-          ndaStatus: b.nda_status as Buyer['ndaStatus'],
-          cimStatus: b.cim_status as Buyer['cimStatus'],
-          zohoRecordId: b.zoho_record_id as string,
-          zohoModule: b.zoho_module as string,
-        })),
+        buyers: ((d.buyers as Record<string, unknown>[]) || []).map(mapBuyer),
       }));
       setDeals(mapped);
     } catch {
@@ -158,7 +176,14 @@ export default function Home() {
     fetch('/zoho').then(r => r.json()).then(d => { setZohoConnected(d.connected ?? false); setQuotaToday(d.quotaToday ?? 0); }).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (step === 2) {
+      setTeaserSelected(new Set(buyers.map(b => b.email)));
+    }
+  }, [step]);
+
   const loadCrmContacts = async (pageNum: number, searchStr: string, append: boolean) => {
+    const savedScrollTop = append ? (crmListRef.current?.scrollTop ?? 0) : 0;
     setCrmLoading(true);
     try {
       const params = new URLSearchParams({ per_page: '50', page: String(pageNum) });
@@ -169,6 +194,11 @@ export default function Home() {
       setCrmContacts(prev => append ? [...prev, ...contacts] : contacts);
       setCrmHasMore(data.hasMore ?? false);
       setCrmPage(pageNum);
+      if (append) {
+        requestAnimationFrame(() => {
+          if (crmListRef.current) crmListRef.current.scrollTop = savedScrollTop;
+        });
+      }
     } catch {
       console.error('[CRM] Failed to load contacts');
     } finally {
@@ -259,10 +289,20 @@ export default function Home() {
     complete: { label: 'Complete',    color: '#065f46', bg: '#d1fae5', icon: '✅', pct: 100 },
   };
 
-  const teaserSentCount = buyers.filter(b => b.teaserStatus !== 'pending').length;
-  const interestedCount = buyers.filter(b => b.teaserStatus === 'interested').length;
-  const ndaSignedCount = buyers.filter(b => b.ndaStatus === 'signed').length;
-  const cimSentCount = buyers.filter(b => b.cimStatus === 'sent').length;
+
+  // replyType buckets — shared between Step 3 (NDA tracking) and Step 4 (summary)
+  const { noReplyBuyers, signedBuyers, redlinedBuyers, declinedBuyers, safeboxBuyers } = useMemo(() => {
+    const withIdx = buyers.map((b, i) => ({ b, i }));
+    return {
+      // Truly no reply yet — teaser sent but no matching email found at all
+      noReplyBuyers:  withIdx.filter(({ b }) => !b.replyType && !b.lastReplyAt && b.teaserStatus === 'sent'),
+      // Replied but classifier couldn't categorise — needs manual review
+      safeboxBuyers:  withIdx.filter(({ b }) => !b.replyType && !!b.lastReplyAt),
+      signedBuyers:   withIdx.filter(({ b }) => b.replyType === 'signed'),
+      redlinedBuyers: withIdx.filter(({ b }) => b.replyType === 'redlined'),
+      declinedBuyers: withIdx.filter(({ b }) => b.replyType === 'declined'),
+    };
+  }, [buyers]);
 
   const openNewDeal = () => {
     setActiveDeal(null); setStep(0); setDealName('');
@@ -284,6 +324,34 @@ export default function Home() {
     await loadDeals();
   };
 
+  const syncReplies = async () => {
+    if (!activeDeal?.id) return;
+    setIsSyncing(true);
+    try {
+      const syncRes = await fetch(`/api/emails/sync?dealId=${activeDeal.id}`);
+      const syncData = await syncRes.json();
+      if (syncData.error) throw new Error(syncData.error);
+
+      const dealRes = await fetch(`/api/deals/${activeDeal.id}`);
+      const dealData = await dealRes.json();
+      if (dealData.deal?.buyers) {
+        setBuyers((dealData.deal.buyers as Record<string, unknown>[]).map(mapBuyer));
+      }
+
+      const { updated } = syncData as { updated: number };
+      showToast(
+        updated > 0
+          ? `${updated} buyer${updated > 1 ? 's' : ''} updated from replies`
+          : 'No new replies found',
+        updated > 0,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sync failed — check Zoho connection', false);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const deleteDeal = async (id: number) => {
     if (!confirm('Delete this deal?')) return;
     if (id > 0) await fetch(`/api/deals/${id}`, { method: 'DELETE' });
@@ -297,15 +365,20 @@ export default function Home() {
   };
 
   const sendTeaser = async () => {
+    if (!teaserFile) {
+      showToast('Please attach the teaser file before sending. Go back to "Upload Docs" to select it.', false);
+      return;
+    }
     setSendingTeaser(true);
     let successCount = 0;
     let failCount = 0;
 
     const { dealId, currentBuyers } = await ensureSaved();
+    const targetBuyers = currentBuyers.filter(b => teaserSelected.has(b.email));
 
-    for (const buyer of currentBuyers) {
+    for (const buyer of targetBuyers) {
       const { subject, body } = resolveTemplate('teaser', buyer.name);
-      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealName, subject, body, file: teaserFile });
+      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
       if (result.success) {
         if (buyer.id) {
           await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) });
@@ -319,93 +392,138 @@ export default function Home() {
 
     setSendingTeaser(false);
     if (failCount === 0) {
-      setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' as const })));
+      setBuyers(prev => prev.map(b => teaserSelected.has(b.email) ? { ...b, teaserStatus: 'sent' as const } : b));
       setModal({ type: 'send_success', count: successCount });
     } else {
-      if (successCount > 0) setBuyers(prev => prev.map(b => ({ ...b, teaserStatus: 'sent' as const })));
+      if (successCount > 0) setBuyers(prev => prev.map(b => teaserSelected.has(b.email) ? { ...b, teaserStatus: 'sent' as const } : b));
       setModal({ type: 'send_error' });
     }
   };
 
-  const setTeaserResponse = async (i: number, response: 'interested' | 'not_interested') => {
+  const resendTeaser = async (i: number) => {
+    if (!teaserFile) {
+      showToast('Please re-attach the teaser file first — go back to Upload Docs.', false);
+      return;
+    }
     const buyer = buyers[i];
     const dealId = activeDeal?.id ?? 0;
     setBuyerLoading(prev => ({ ...prev, [i]: true }));
-
-    if (response === 'interested') {
-      const { subject, body } = resolveTemplate('nda', buyer.name);
-      const result = await sendViaZoho({ emailType: 'nda', buyer, dealName, subject, body, file: ndaFile });
-      if (result.success) {
-        if (buyer.id) {
-          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'interested', ndaStatus: 'sent' }) });
-          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'nda_sent', details: buyer.email }) });
-        }
-        setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, teaserStatus: 'interested', ndaStatus: 'sent' } : b));
-        showToast(`NDA sent to ${buyer.name}`, true);
-      } else {
-        showToast(`Failed to send NDA to ${buyer.name}: ${result.error}`, false);
-      }
+    const { subject, body } = resolveTemplate('teaser', buyer.name);
+    const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
+    if (result.success) {
+      if (buyer.id) await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
+      showToast(`Teaser resent to ${buyer.name}`, true);
     } else {
-      const { subject, body } = resolveTemplate('thankyou', buyer.name);
-      const result = await sendViaZoho({ emailType: 'thankyou', buyer, dealName, subject, body, file: null });
-      if (result.success) {
-        if (buyer.id) {
-          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'not_interested' }) });
-          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'not_interested', details: buyer.email }) });
-        }
-        showToast(`Thank-you email sent to ${buyer.name}`, true);
-      } else {
-        showToast(`Failed to send thank-you to ${buyer.name}: ${result.error}`, false);
-      }
-      setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, teaserStatus: 'not_interested' } : b));
+      showToast(`Failed to resend to ${buyer.name}: ${result.error}`, false);
     }
-
     setBuyerLoading(prev => ({ ...prev, [i]: false }));
   };
 
-  const setNdaResponse = async (i: number, response: 'signed' | 'declined') => {
-    const buyer = buyers[i];
+  const resendTeaserAll = async () => {
+    if (!teaserFile) {
+      showToast('Please re-attach the teaser file first — go back to Upload Docs.', false);
+      return;
+    }
+    const noReply = buyers.filter(b => !b.replyType && b.teaserStatus === 'sent');
+    if (noReply.length === 0) return;
+    setResendingAll(true);
     const dealId = activeDeal?.id ?? 0;
-    setBuyerLoading(prev => ({ ...prev, [i]: true }));
-
-    if (response === 'signed') {
-      const { subject, body } = resolveTemplate('cim', buyer.name);
-      const result = await sendViaZoho({ emailType: 'cim', buyer, dealName, subject, body, file: cimFile });
+    let success = 0, fail = 0;
+    for (const buyer of noReply) {
+      const { subject, body } = resolveTemplate('teaser', buyer.name);
+      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
       if (result.success) {
-        if (buyer.id) {
-          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ndaStatus: 'signed', cimStatus: 'sent' }) });
-          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'cim_sent', details: buyer.email }) });
-        }
-        setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, ndaStatus: 'signed', cimStatus: 'sent' } : b));
-        showToast(`CIM delivered to ${buyer.name}`, true);
+        if (buyer.id) await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
+        success++;
       } else {
-        showToast(`Failed to send CIM to ${buyer.name}: ${result.error}`, false);
+        fail++;
       }
-    } else {
-      const { subject, body } = resolveTemplate('thankyou', buyer.name);
-      const result = await sendViaZoho({ emailType: 'thankyou', buyer, dealName, subject, body, file: null });
-      if (result.success) {
-        if (buyer.id) {
-          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ndaStatus: 'declined' }) });
-          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'nda_declined', details: buyer.email }) });
-        }
-        showToast(`Thank-you email sent to ${buyer.name}`, true);
-      } else {
-        showToast(`Failed to send thank-you to ${buyer.name}: ${result.error}`, false);
-      }
-      setBuyers(prev => prev.map((b, idx) => idx === i ? { ...b, ndaStatus: 'declined' } : b));
     }
-
-    setBuyerLoading(prev => ({ ...prev, [i]: false }));
+    setResendingAll(false);
+    showToast(
+      fail === 0 ? `Teaser resent to ${success} buyer${success !== 1 ? 's' : ''}` : `${success} sent, ${fail} failed`,
+      fail === 0,
+    );
   };
 
-  const resolveTemplate = (type: keyof typeof templates, bName?: string) => {
+  const replyToRedline = async (buyerIndex: number, decision: 'accept' | 'decline') => {
+    const buyer = buyers[buyerIndex];
+    if (!buyer.id) return;
+    setReplyingNda(prev => ({ ...prev, [buyerIndex]: true }));
+    try {
+      const res = await fetch('/api/emails/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ buyerId: buyer.id, dealId: activeDeal?.id ?? 0, decision }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`Redlines ${decision === 'accept' ? 'accepted' : 'declined'} — reply sent to ${buyer.name}`, true);
+      } else {
+        showToast(data.error || 'Failed to send reply', false);
+      }
+    } catch {
+      showToast('Failed to send reply', false);
+    } finally {
+      setReplyingNda(prev => ({ ...prev, [buyerIndex]: false }));
+    }
+  };
+
+  const resolveTemplate = (type: keyof Templates, bName?: string) => {
     const t = templates[type];
     const replace = (s: string) => s
       .replace(/\[Deal Name\]/g, dealName || 'the deal')
       .replace(/\[Buyer Name\]/g, bName || '[Buyer Name]')
       .replace(/\[Signature\]/g, company.signature || '');
     return { subject: replace(t.subject), body: replace(t.body) };
+  };
+
+  const openCompose = (emailType: keyof Templates, buyerIndex: number) => {
+    const { subject, body } = resolveTemplate(emailType, buyers[buyerIndex]?.name);
+    setComposeSubject(subject);
+    setComposeBody(body);
+    setComposeExtraFile(null);
+    setComposeSending(false);
+    setModal({ type: 'compose', emailType, buyerIndex });
+  };
+
+  const sendCompose = async () => {
+    if (!modal || modal.type !== 'compose') return;
+    const { emailType, buyerIndex } = modal;
+    const buyer = buyers[buyerIndex];
+    if (!buyer) return;
+    setComposeSending(true);
+    const dealId = activeDeal?.id ?? 0;
+    const stdFile =
+      emailType === 'teaser' ? teaserFile :
+      emailType === 'nda'    ? ndaFile :
+      emailType === 'cim'    ? cimFile : null;
+    const result = await sendViaZoho({
+      emailType, buyer, dealId, dealName,
+      subject: composeSubject, body: composeBody,
+      files: [stdFile, composeExtraFile],
+    });
+    if (result.success) {
+      if (buyer.id) {
+        const actionMap: Record<string, string> = {
+          teaser: 'teaser_sent', cim: 'cim_sent', nda: 'nda_sent',
+          thankyou: 'thankyou_sent', followup: 'followup_sent',
+        };
+        await fetch('/api/activity', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dealId, buyerId: buyer.id, action: actionMap[emailType] ?? `${emailType}_sent`, details: buyer.email }),
+        });
+        if (emailType === 'cim') {
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cimStatus: 'sent' }) });
+          setBuyers(prev => prev.map((b, idx) => idx === buyerIndex ? { ...b, cimStatus: 'sent' as const } : b));
+        }
+      }
+      setModal(null);
+      showToast(`Email sent to ${buyer.name}`, true);
+    } else {
+      showToast(result.error || 'Failed to send', false);
+    }
+    setComposeSending(false);
   };
 
   const Toast = () => !toast ? null : (
@@ -431,26 +549,8 @@ export default function Home() {
     }} />
   );
 
-  const NavBtn = ({ id, label, onClick }: { id: string; label: string; onClick: () => void }) => (
-    <button
-      onClick={onClick}
-      onMouseEnter={() => setHoveredNav(id)}
-      onMouseLeave={() => setHoveredNav(null)}
-      style={{
-        background: hoveredNav === id ? COLORS.navyMid : 'transparent',
-        border: `1px solid ${hoveredNav === id ? COLORS.accentLight : '#214179'}`,
-        borderRadius: 6,
-        padding: hoveredNav === id ? '7px 16px' : '6px 14px',
-        fontSize: 12,
-        cursor: 'pointer',
-        color: hoveredNav === id ? '#fff' : '#a0b4cc',
-        fontWeight: hoveredNav === id ? 600 : 400,
-        transition: 'all 0.15s ease',
-        transform: hoveredNav === id ? 'scale(1.04)' : 'scale(1)',
-        letterSpacing: 0.3,
-      }}>
-      {label}
-    </button>
+  const NavBtn = ({ label, onClick }: { label: string; onClick: () => void }) => (
+    <button onClick={onClick} className="nav-btn">{label}</button>
   );
 
   const ModalOverlay = () => {
@@ -560,7 +660,7 @@ export default function Home() {
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
               <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>Close</button>
-              <button onClick={() => setModal(null)} style={{ background: COLORS.red, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Retry</button>
+              <button onClick={() => setModal({ type: 'send_confirm', count: teaserSelected.size })} style={{ background: COLORS.red, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Retry</button>
             </div>
           </div>
         </div>
@@ -581,6 +681,79 @@ export default function Home() {
               <a href="/settings?tab=templates" style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}>
                 Go to Settings →
               </a>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (modal.type === 'compose') {
+      const { emailType, buyerIndex } = modal;
+      const buyer = buyers[buyerIndex];
+      const emailLabels: Record<string, string> = {
+        teaser: 'Teaser Outreach', nda: 'NDA Request', cim: 'CIM Delivery',
+        thankyou: 'Thank You', followup: 'Follow-Up',
+      };
+      const stdFileName =
+        emailType === 'teaser' ? (teaserFile?.name || activeDeal?.teaserFile || '') :
+        emailType === 'nda'    ? (ndaFile?.name    || activeDeal?.ndaFile    || '') :
+        emailType === 'cim'    ? (cimFile?.name    || activeDeal?.cimFile    || '') : '';
+      const composeInputId = 'compose-extra-file';
+      return (
+        <div style={overlayStyle} onClick={() => { if (!composeSending) setModal(null); }}>
+          <div style={{ ...boxStyle, maxWidth: 600 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Compose — {emailLabels[emailType]}</div>
+                {buyer && <div style={{ fontSize: 12, color: COLORS.muted }}>To: {buyer.name} &lt;{buyer.email}&gt;</div>}
+              </div>
+              <button onClick={() => setModal(null)} disabled={composeSending} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8 }}>✕</button>
+            </div>
+
+            <div style={{ marginBottom: '0.75rem' }}>
+              <label style={{ fontSize: 12, fontWeight: 600, color: COLORS.text, display: 'block', marginBottom: 4 }}>Subject</label>
+              <input value={composeSubject} onChange={e => setComposeSubject(e.target.value)}
+                style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', color: COLORS.text, background: '#fafafa', boxSizing: 'border-box' }} />
+            </div>
+
+            <div style={{ marginBottom: '0.75rem' }}>
+              <label style={{ fontSize: 12, fontWeight: 600, color: COLORS.text, display: 'block', marginBottom: 4 }}>Body</label>
+              <textarea value={composeBody} onChange={e => setComposeBody(e.target.value)} rows={10}
+                style={{ width: '100%', fontSize: 13, padding: '10px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', resize: 'vertical', lineHeight: 1.7, color: COLORS.text, background: '#fafafa', boxSizing: 'border-box' }} />
+            </div>
+
+            {stdFileName && (
+              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '8px 12px', marginBottom: '0.75rem', fontSize: 12, color: '#166534', display: 'flex', alignItems: 'center', gap: 6 }}>
+                📎 <strong>Standard:</strong> {stdFileName}
+              </div>
+            )}
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ fontSize: 12, fontWeight: 600, color: COLORS.text, display: 'block', marginBottom: 4 }}>Additional attachment <span style={{ color: COLORS.muted, fontWeight: 400 }}>(optional)</span></label>
+              <div onClick={() => document.getElementById(composeInputId)?.click()}
+                style={{ border: `2px dashed ${composeExtraFile ? COLORS.green : '#cbd5e1'}`, borderRadius: 8, padding: '10px 14px', cursor: 'pointer', background: composeExtraFile ? '#f0fdf4' : '#fafafa', display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: composeExtraFile ? '#166534' : COLORS.muted }}>
+                <span>{composeExtraFile ? '✅' : '📎'}</span>
+                <span>{composeExtraFile ? composeExtraFile.name : 'Click to attach a file (PDF, DOC, etc.)'}</span>
+                {composeExtraFile && <button onClick={e => { e.stopPropagation(); setComposeExtraFile(null); }} style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', color: COLORS.muted, fontSize: 14 }}>✕</button>}
+                <input id={composeInputId} type="file" style={{ display: 'none' }}
+                  onChange={e => { const f = e.target.files?.[0]; if (f) setComposeExtraFile(f); e.target.value = ''; }} />
+              </div>
+            </div>
+
+            {!buyer?.zohoRecordId && (
+              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', marginBottom: '0.75rem', fontSize: 12, color: '#991b1b' }}>
+                ⚠️ This buyer is not linked to a CRM record — email cannot be sent via Zoho.
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button onClick={() => setModal(null)} disabled={composeSending}
+                style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: 'pointer', color: COLORS.text, opacity: composeSending ? 0.5 : 1 }}>Cancel</button>
+              <button onClick={sendCompose} disabled={composeSending || !buyer?.zohoRecordId}
+                style={{ background: buyer?.zohoRecordId ? COLORS.accent : '#94a3b8', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 22px', fontSize: 13, fontWeight: 600, cursor: buyer?.zohoRecordId && !composeSending ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', gap: 8 }}>
+                {composeSending && <Spinner light />}
+                {composeSending ? 'Sending…' : `Send to ${buyer?.name ?? 'buyer'}`}
+              </button>
             </div>
           </div>
         </div>
@@ -628,10 +801,10 @@ export default function Home() {
               value={crmSearch}
               onChange={e => handleCrmSearch(e.target.value)}
               placeholder="Search by name, email, or company…"
-              style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', marginBottom: '0.75rem', boxSizing: 'border-box' }}
+              style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', marginBottom: '0.75rem', boxSizing: 'border-box', color: COLORS.text }}
             />
 
-            <div style={{ maxHeight: 340, overflowY: 'auto', border: `1px solid ${COLORS.border}`, borderRadius: 10, marginBottom: '0.75rem' }}>
+            <div ref={crmListRef} style={{ maxHeight: 340, overflowY: 'auto', border: `1px solid ${COLORS.border}`, borderRadius: 10, marginBottom: '0.75rem' }}>
               {crmLoading && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>Loading…</div>}
               {!crmLoading && crmContacts.length === 0 && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>No contacts found</div>}
               {!crmLoading && crmContacts.map(c => {
@@ -702,11 +875,11 @@ export default function Home() {
 
       {view === 'deal' ? (
         <>
-          <NavBtn id="back" label="← Deals" onClick={() => setView('dashboard')} />
+          <NavBtn label="← Deals" onClick={() => setView('dashboard')} />
           <span style={{ color: '#6b8cba', fontSize: 12 }}>/ {dealName || 'New Deal'}</span>
         </>
       ) : (
-        <NavBtn id="deals" label="All Deals" onClick={() => setView('dashboard')} />
+        <NavBtn label="All Deals" onClick={() => setView('dashboard')} />
       )}
 
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -722,9 +895,9 @@ export default function Home() {
           </span>
         </div>
 
-        <NavBtn id="contacts" label="👤 Contacts" onClick={() => window.location.href = '/contacts'} />
-        <NavBtn id="settings" label="⚙ Settings" onClick={() => window.location.href = '/settings'} />
-        <NavBtn id="newdeal" label="+ New Deal" onClick={openNewDeal} />
+        <NavBtn label="👤 Contacts" onClick={() => window.location.href = '/contacts'} />
+        <NavBtn label="⚙ Settings" onClick={() => window.location.href = '/settings'} />
+        <NavBtn label="+ New Deal" onClick={openNewDeal} />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid rgba(255,255,255,0.1)' }}>
           <div style={{ width: 30, height: 30, borderRadius: 6, background: COLORS.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#fff', fontWeight: 700 }}>E</div>
@@ -744,7 +917,7 @@ export default function Home() {
     return (
       <main style={{ minHeight: '100vh', background: COLORS.bg, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
         <Navbar />
-        <ModalOverlay />
+        {ModalOverlay()}
 
         <div style={{ maxWidth: 1100, margin: '0 auto', padding: '2rem 1.5rem' }}>
 
@@ -779,21 +952,17 @@ export default function Home() {
               const cimsSent = deal.buyers.filter(b => b.cimStatus === 'sent').length;
               const interested = deal.buyers.filter(b => b.teaserStatus === 'interested').length;
               const ndaSigned = deal.buyers.filter(b => b.ndaStatus === 'signed').length;
-              const isHovered = hoveredDeal === deal.id;
 
               return (
                 <div key={deal.id}
-                  onMouseEnter={() => setHoveredDeal(deal.id)}
-                  onMouseLeave={() => setHoveredDeal(null)}
+                  className="deal-card"
                   style={{
                     background: COLORS.white,
-                    border: `1px solid ${isHovered ? '#c7d4e8' : COLORS.border}`,
+                    border: `1px solid ${COLORS.border}`,
                     borderRadius: 14,
                     padding: '1.25rem',
                     cursor: 'pointer',
-                    transition: 'all 0.2s ease',
-                    transform: isHovered ? 'translateY(-3px)' : 'translateY(0)',
-                    boxShadow: isHovered ? '0 12px 40px rgba(10,31,61,0.12)' : '0 1px 4px rgba(0,0,0,0.05)',
+                    boxShadow: '0 1px 4px rgba(0,0,0,0.05)',
                     position: 'relative',
                     overflow: 'hidden',
                   }}>
@@ -834,18 +1003,20 @@ export default function Home() {
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       onClick={() => openExistingDeal(deal)}
+                      className="deal-open-btn"
                       style={{
                         flex: 1, fontSize: 12, padding: '8px', borderRadius: 8, cursor: 'pointer',
-                        border: `1px solid ${COLORS.navy}`, background: isHovered ? COLORS.navy : 'transparent',
-                        color: isHovered ? '#fff' : COLORS.navy, fontWeight: 600, transition: 'all 0.15s ease',
+                        border: `1px solid ${COLORS.navy}`, background: 'transparent',
+                        color: COLORS.navy, fontWeight: 600, transition: 'all 0.15s ease',
                       }}>
                       Open Deal
                     </button>
                     <button
                       onClick={e => { e.stopPropagation(); deleteDeal(deal.id); }}
+                      className="deal-delete-btn"
                       style={{
                         fontSize: 12, padding: '8px 12px', borderRadius: 8, cursor: 'pointer',
-                        border: '1px solid #fecaca', background: isHovered ? '#fef2f2' : 'transparent',
+                        border: '1px solid #fecaca', background: 'transparent',
                         color: '#dc2626', transition: 'all 0.15s ease',
                       }}>
                       ✕
@@ -858,20 +1029,17 @@ export default function Home() {
             {/* New deal card */}
             <div
               onClick={openNewDeal}
-              onMouseEnter={() => setHoveredDeal(-1)}
-              onMouseLeave={() => setHoveredDeal(null)}
+              className="new-deal-card"
               style={{
-                background: hoveredDeal === -1 ? '#f8faff' : COLORS.white,
-                border: `2px dashed ${hoveredDeal === -1 ? COLORS.accent : '#cbd5e1'}`,
+                background: COLORS.white,
+                border: '2px dashed #cbd5e1',
                 borderRadius: 14, padding: '1.25rem',
                 cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                transform: hoveredDeal === -1 ? 'translateY(-3px)' : 'translateY(0)',
                 display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
                 minHeight: 180, gap: 10,
               }}>
-              <div style={{ width: 44, height: 44, borderRadius: 10, background: hoveredDeal === -1 ? '#dbeafe' : '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, transition: 'all 0.2s' }}>+</div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: hoveredDeal === -1 ? COLORS.accent : COLORS.muted }}>New Deal</div>
+              <div className="new-deal-icon" style={{ width: 44, height: 44, borderRadius: 10, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, transition: 'all 0.2s' }}>+</div>
+              <div className="new-deal-label" style={{ fontSize: 13, fontWeight: 600, color: COLORS.muted }}>New Deal</div>
               <div style={{ fontSize: 11, color: COLORS.muted, textAlign: 'center', lineHeight: 1.5 }}>Start a new CIM pipeline</div>
             </div>
           </div>
@@ -891,8 +1059,8 @@ export default function Home() {
   return (
     <main style={{ minHeight: '100vh', background: COLORS.bg, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
       <Navbar />
-      <ModalOverlay />
-      <div style={{ maxWidth: 860, margin: '0 auto', padding: '2rem 1.5rem' }}>
+      {ModalOverlay()}
+      <div style={{ maxWidth: 1140, margin: '0 auto', padding: '2rem 1.5rem' }}>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
           <div>
@@ -958,16 +1126,21 @@ export default function Home() {
                     <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400, marginLeft: 6 }}>{doc.sublabel}</span>
                   </label>
                   <div onClick={() => document.getElementById(doc.id)?.click()}
-                    style={{ border: `2px dashed ${doc.file || doc.existing ? COLORS.green : '#cbd5e1'}`, borderRadius: 10, padding: '14px 16px', cursor: 'pointer', background: doc.file || doc.existing ? '#f0fdf4' : '#fafafa', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span style={{ fontSize: 22 }}>{doc.file || doc.existing ? '✅' : doc.icon}</span>
+                    style={{ border: `2px dashed ${doc.file ? COLORS.green : doc.existing ? '#f59e0b' : '#cbd5e1'}`, borderRadius: 10, padding: '14px 16px', cursor: 'pointer', background: doc.file ? '#f0fdf4' : doc.existing ? '#fffbeb' : '#fafafa', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontSize: 22 }}>{doc.file ? '✅' : doc.existing ? '📎' : doc.icon}</span>
                     <div>
-                      <div style={{ fontSize: 13, color: doc.file || doc.existing ? '#166534' : COLORS.muted, fontWeight: doc.file || doc.existing ? 600 : 400 }}>
-                        {doc.file ? doc.file.name : doc.existing ? doc.existing : `Click to upload ${doc.label} (PDF)`}
+                      <div style={{ fontSize: 13, color: doc.file ? '#166534' : doc.existing ? '#92400e' : COLORS.muted, fontWeight: doc.file || doc.existing ? 600 : 400 }}>
+                        {doc.file ? doc.file.name : doc.existing ? `Re-attach to send: ${doc.existing}` : `Click to attach ${doc.label} (PDF)`}
                       </div>
                       {!doc.file && !doc.existing && <div style={{ fontSize: 11, color: '#94a3b8' }}>PDF, DOC, or DOCX</div>}
+                      {!doc.file && doc.existing && <div style={{ fontSize: 11, color: '#92400e' }}>File must be re-attached each session</div>}
                     </div>
                     <input id={doc.id} type="file" accept=".pdf,.doc,.docx" style={{ display: 'none' }}
-                      onChange={e => { const f = e.target.files?.[0]; if (f) doc.setter(f); e.target.value = ''; }} />
+                      onChange={e => {
+                        const f = e.target.files?.[0];
+                        if (f) doc.setter(f);
+                        e.target.value = '';
+                      }} />
                   </div>
                 </div>
               ))}
@@ -1009,7 +1182,10 @@ export default function Home() {
                       <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{b.name}</div>
                       <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
                     </div>
-                    <button onClick={() => setBuyers(buyers.filter((_, j) => j !== i))} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
+                    <button onClick={async () => {
+                      if (b.id) await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
+                      setBuyers(buyers.filter((_, j) => j !== i));
+                    }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
                   </div>
                 ))}
               </div>
@@ -1043,7 +1219,7 @@ export default function Home() {
                   <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>📤</div>
                   <div>
                     <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Send Teaser</div>
-                    <div style={{ fontSize: 12, color: COLORS.muted }}>Review before sending to {buyers.length} buyers via Zoho</div>
+                    <div style={{ fontSize: 12, color: COLORS.muted }}>Select buyers and send via Zoho ({buyers.length} total)</div>
                   </div>
                 </div>
                 <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser' })}
@@ -1058,14 +1234,14 @@ export default function Home() {
               )}
               <div style={{ background: quotaToday >= 90 ? '#fef3c7' : '#f0fdf4', border: `1px solid ${quotaToday >= 90 ? '#fcd34d' : '#bbf7d0'}`, borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: quotaToday >= 90 ? '#92400e' : '#166534', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span>{quotaToday >= 90 ? '⚠️' : '📊'} <strong>{quotaToday} / 100</strong> emails sent today via Zoho</span>
-                {buyers.length + quotaToday > 100 && <span style={{ fontWeight: 600 }}>Sending {buyers.length} would exceed the daily limit</span>}
+                {teaserSelected.size + quotaToday > 100 && <span style={{ fontWeight: 600 }}>Sending {teaserSelected.size} would exceed the daily limit</span>}
               </div>
               <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, marginBottom: '1rem' }}>
                 <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>Email summary</div>
                 <div style={{ fontSize: 12, color: COLORS.text, lineHeight: 1.8 }}>
                   <div><strong>Subject:</strong> {resolveTemplate('teaser').subject}</div>
                   <div><strong>Attachment:</strong> 📎 {teaserFile?.name || activeDeal?.teaserFile}</div>
-                  <div><strong>Recipients:</strong> {buyers.length} buyers</div>
+                  <div><strong>Recipients:</strong> {teaserSelected.size} of {buyers.length} buyers selected</div>
                 </div>
               </div>
               <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#166534', lineHeight: 1.8 }}>
@@ -1074,24 +1250,52 @@ export default function Home() {
                 ❌ Not interested → Thank-you email sent automatically
               </div>
               <div style={{ marginBottom: '1.25rem' }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.text, marginBottom: 8 }}>Sending to:</div>
-                {buyers.map((b, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '6px 0', borderBottom: i < buyers.length - 1 ? `1px solid #f1f5f9` : 'none' }}>
-                    <div style={{ width: 26, height: 26, borderRadius: 6, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
-                    <span style={{ fontWeight: 600 }}>{b.name}</span>
-                    <span style={{ color: COLORS.muted }}>{b.company}</span>
-                    <span style={{ color: '#cbd5e1' }}>·</span>
-                    <span style={{ color: COLORS.muted }}>{b.email}</span>
-                    <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser', buyerIndex: i })}
-                      style={{ marginLeft: 'auto', fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.muted }}>Preview</button>
-                  </div>
-                ))}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.text }}>Select recipients:</div>
+                  <button
+                    onClick={() => {
+                      if (teaserSelected.size === buyers.length) {
+                        setTeaserSelected(new Set());
+                      } else {
+                        setTeaserSelected(new Set(buyers.map(b => b.email)));
+                      }
+                    }}
+                    style={{ fontSize: 11, padding: '3px 10px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.navy, fontWeight: 600 }}>
+                    {teaserSelected.size === buyers.length ? 'Deselect All' : 'Select All'}
+                  </button>
+                </div>
+                {buyers.map((b, i) => {
+                  const checked = teaserSelected.has(b.email);
+                  return (
+                    <div key={i}
+                      onClick={() => {
+                        setTeaserSelected(prev => {
+                          const next = new Set(prev);
+                          if (next.has(b.email)) next.delete(b.email); else next.add(b.email);
+                          return next;
+                        });
+                      }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '7px 10px', borderRadius: 8, marginBottom: 2, cursor: 'pointer', background: checked ? '#eff6ff' : '#f8fafc', border: `1px solid ${checked ? '#bfdbfe' : COLORS.border}` }}>
+                      <input type="checkbox" checked={checked} readOnly style={{ width: 14, height: 14, accentColor: COLORS.accent, flexShrink: 0, cursor: 'pointer' }} />
+                      <div style={{ width: 26, height: 26, borderRadius: 6, background: checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ fontWeight: 600 }}>{b.name}</span>
+                        {b.company && <span style={{ color: COLORS.muted, marginLeft: 6 }}>{b.company}</span>}
+                        <div style={{ fontSize: 11, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.email}</div>
+                      </div>
+                      <button onClick={e => { e.stopPropagation(); openCompose('teaser', i); }}
+                        style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.muted, flexShrink: 0 }}>Edit & Send</button>
+                    </div>
+                  );
+                })}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <button onClick={() => setStep(1)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
-                <button onClick={() => setModal({ type: 'send_confirm', count: buyers.length })}
-                  style={{ background: COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>
-                  Send Teaser to {buyers.length} Buyers →
+                <button
+                  onClick={() => teaserSelected.size > 0 && setModal({ type: 'send_confirm', count: teaserSelected.size })}
+                  disabled={teaserSelected.size === 0}
+                  style={{ background: teaserSelected.size === 0 ? '#94a3b8' : COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: teaserSelected.size === 0 ? 'not-allowed' : 'pointer', fontWeight: 600 }}>
+                  Send Teaser to {teaserSelected.size} Buyer{teaserSelected.size !== 1 ? 's' : ''} →
                 </button>
               </div>
             </div>
@@ -1106,79 +1310,140 @@ export default function Home() {
                   <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Response & NDA Tracking</div>
                   <div style={{ fontSize: 12, color: COLORS.muted }}>Track buyer responses — emails trigger via Zoho</div>
                 </div>
+                <button onClick={syncReplies} disabled={isSyncing}
+                  style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '7px 14px', borderRadius: 8, border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text, cursor: isSyncing ? 'not-allowed' : 'pointer', opacity: isSyncing ? 0.6 : 1, fontWeight: 600 }}>
+                  {isSyncing ? <><Spinner />Syncing…</> : '↩ Sync Replies'}
+                </button>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
-                {[
-                  { label: 'Sent', value: teaserSentCount, color: '#1d4ed8', bg: '#dbeafe' },
-                  { label: 'Interested', value: interestedCount, color: '#6d28d9', bg: '#ede9fe' },
-                  { label: 'NDA Signed', value: ndaSignedCount, color: '#065f46', bg: '#d1fae5' },
-                  { label: 'CIM Sent', value: cimSentCount, color: '#065f46', bg: '#a7f3d0' },
-                ].map(s => (
-                  <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
-                    <div style={{ fontSize: 10, color: s.color, marginBottom: 3, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 700 }}>{s.label}</div>
-                    <div style={{ fontSize: 24, fontWeight: 800, color: s.color }}>{s.value}</div>
-                  </div>
-                ))}
-              </div>
-              <div style={{ background: '#f8fafc', border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: COLORS.text, lineHeight: 1.9 }}>
-                <strong>Automated via Zoho:</strong> 👀 Interested → NDA sent · ✍️ Signed → CIM sent · ❌ Declined → Thank-you sent
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: '1.25rem' }}>
-                {buyers.map((b, i) => (
-                  <div key={i} style={{ background: '#f8fafc', borderRadius: 12, border: `1px solid ${COLORS.border}`, padding: '14px 16px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-                      <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.navy }}>{b.name}</div>
-                        <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
+              {(() => {
+                const noResponse = noReplyBuyers;
+                const signed     = signedBuyers;
+                const redlined   = redlinedBuyers;
+                const declined   = declinedBuyers;
+                const safebox    = safeboxBuyers;
+                type Bucket = 'noReply' | 'signed' | 'redlined' | 'declined' | 'safebox';
+                const BuyerCard = ({ b, i, bg, border, avatarBg, bucket }: { b: Buyer; i: number; bg: string; border: string; avatarBg: string; bucket: Bucket }) => {
+                  const btnBase: React.CSSProperties = { fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: 'pointer', border: 'none', fontWeight: 600, flex: 1 };
+                  return (
+                    <div style={{ background: bg, borderRadius: 12, border: `1px solid ${border}`, padding: '12px 14px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
+                        <div style={{ width: 30, height: 30, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</div>
+                          <div style={{ fontSize: 10, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.company || b.email}</div>
+                        </div>
                       </div>
-                      {b.cimStatus === 'sent' && <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '3px 9px', borderRadius: 20, fontWeight: 700 }}>✅ CIM Delivered</span>}
-                      {b.teaserStatus === 'not_interested' && <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '3px 9px', borderRadius: 20, fontWeight: 700 }}>❌ Passed</span>}
-                      {b.ndaStatus === 'declined' && <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '3px 9px', borderRadius: 20, fontWeight: 700 }}>❌ NDA Declined</span>}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: b.teaserStatus === 'interested' ? 8 : 0 }}>
-                      <div style={{ fontSize: 11, color: COLORS.muted, width: 72, flexShrink: 0, fontWeight: 600 }}>Teaser</div>
-                      {b.teaserStatus === 'sent' ? (
+
+                      {bucket === 'noReply' && (
                         buyerLoading[i] ? (
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending email…</span>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
                         ) : (
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button onClick={() => setTeaserResponse(i, 'interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>👀 Interested</button>
-                            <button onClick={() => setTeaserResponse(i, 'not_interested')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Not Interested</button>
+                          <div style={{ display: 'flex', gap: 5 }}>
+                            <button onClick={() => resendTeaser(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>↩ Resend</button>
+                            <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
                           </div>
                         )
-                      ) : b.teaserStatus === 'interested' ? (
-                        <span style={{ fontSize: 11, background: '#dbeafe', color: '#1e40af', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>👀 Interested — NDA sent</span>
-                      ) : b.teaserStatus === 'not_interested' ? (
-                        <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>Not interested</span>
-                      ) : (
-                        <span style={{ fontSize: 11, color: COLORS.muted }}>Awaiting response</span>
+                      )}
+
+                      {bucket === 'signed' && (
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <button onClick={() => openCompose('cim', i)} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>📋 Send CIM</button>
+                          <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
+                        </div>
+                      )}
+
+                      {bucket === 'redlined' && (
+                        replyingNda[i] ? (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button onClick={() => replyToRedline(i, 'accept')} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>Accept</button>
+                            <button onClick={() => replyToRedline(i, 'decline')} style={{ ...btnBase, background: COLORS.red, color: '#fff' }}>Decline</button>
+                          </div>
+                        )
+                      )}
+
+                      {bucket === 'declined' && (
+                        <button onClick={() => openCompose('thankyou', i)} style={{ ...btnBase, width: '100%', background: COLORS.purple, color: '#fff' }}>🙏 Send Thank You</button>
+                      )}
+
+                      {bucket === 'safebox' && (
+                        <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, width: '100%', background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
                       )}
                     </div>
-                    {b.teaserStatus === 'interested' && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <div style={{ fontSize: 11, color: COLORS.muted, width: 72, flexShrink: 0, fontWeight: 600 }}>NDA</div>
-                        {b.ndaStatus === 'sent' ? (
-                          buyerLoading[i] ? (
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending email…</span>
-                          ) : (
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <button onClick={() => setNdaResponse(i, 'signed')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✍️ NDA Signed</button>
-                              <button onClick={() => setNdaResponse(i, 'declined')} style={{ fontSize: 11, padding: '5px 12px', borderRadius: 20, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text }}>✕ Declined</button>
-                            </div>
-                          )
-                        ) : b.ndaStatus === 'signed' ? (
-                          <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>✍️ Signed — CIM sent</span>
-                        ) : b.ndaStatus === 'declined' ? (
-                          <span style={{ fontSize: 11, background: '#fef2f2', color: '#991b1b', padding: '4px 10px', borderRadius: 20, fontWeight: 600 }}>Declined</span>
-                        ) : (
-                          <span style={{ fontSize: 11, color: COLORS.muted }}>NDA sent — awaiting signature</span>
-                        )}
-                      </div>
-                    )}
+                  );
+                };
+                const ColHeader = ({ text, count, color, bg, action }: { text: string; count: number; color: string; bg: string; action?: React.ReactNode }) => (
+                  <div style={{ marginBottom: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: action ? 6 : 0 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color, background: bg, padding: '3px 9px', borderRadius: 20 }}>{text}</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted }}>{count} buyer{count !== 1 ? 's' : ''}</div>
+                    </div>
+                    {action && <div>{action}</div>}
                   </div>
-                ))}
-              </div>
+                );
+                const Empty = ({ msg }: { msg: string }) => (
+                  <div style={{ fontSize: 12, color: COLORS.muted, padding: '12px 14px', background: '#f8fafc', borderRadius: 12, border: `1px solid ${COLORS.border}` }}>{msg}</div>
+                );
+                return (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: 14, alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+                    {/* Not Replied */}
+                    <div style={{ minWidth: 0 }}>
+                      <ColHeader text="Not Replied" count={noResponse.length} color="#92400e" bg="#fef3c7"
+                        action={noResponse.length > 0 ? (
+                          <button onClick={resendTeaserAll} disabled={resendingAll} style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>{resendingAll ? 'Sending…' : `↩ Resend All (${noResponse.length})`}</button>
+                        ) : undefined}
+                      />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {noResponse.length === 0
+                          ? <Empty msg="All buyers have replied." />
+                          : noResponse.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fffbeb" border="#fcd34d" avatarBg="#92400e" bucket="noReply" />)
+                        }
+                      </div>
+                    </div>
+                    {/* NDA Signed */}
+                    <div style={{ minWidth: 0 }}>
+                      <ColHeader text="NDA Signed" count={signed.length} color="#065f46" bg="#d1fae5" />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {signed.length === 0
+                          ? <Empty msg="No signed NDAs yet." />
+                          : signed.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#f0fdf4" border="#86efac" avatarBg="#065f46" bucket="signed" />)
+                        }
+                      </div>
+                    </div>
+                    {/* Redlined */}
+                    <div style={{ minWidth: 0 }}>
+                      <ColHeader text="Redlined" count={redlined.length} color="#1e40af" bg="#dbeafe" />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {redlined.length === 0
+                          ? <Empty msg="No redlines received yet." />
+                          : redlined.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#eff6ff" border="#bfdbfe" avatarBg="#1e40af" bucket="redlined" />)
+                        }
+                      </div>
+                    </div>
+                    {/* Declined */}
+                    <div style={{ minWidth: 0 }}>
+                      <ColHeader text="Declined" count={declined.length} color="#991b1b" bg="#fef2f2" />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {declined.length === 0
+                          ? <Empty msg="No declines yet." />
+                          : declined.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff5f5" border="#fecaca" avatarBg="#991b1b" bucket="declined" />)
+                        }
+                      </div>
+                    </div>
+                    {/* Safebox — replied but classifier couldn't categorise */}
+                    <div style={{ minWidth: 0 }}>
+                      <ColHeader text="⚠ Safebox" count={safebox.length} color="#c2410c" bg="#fff7ed" />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {safebox.length === 0
+                          ? <Empty msg="No unclassified replies." />
+                          : safebox.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff7ed" border="#fed7aa" avatarBg="#c2410c" bucket="safebox" />)
+                        }
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <button onClick={() => setStep(2)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
                 <button onClick={() => setStep(4)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
@@ -1196,13 +1461,16 @@ export default function Home() {
                   <div style={{ fontSize: 12, color: COLORS.muted }}>{dealName} — full pipeline overview</div>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
+
+              {/* Stats — mirrors NDA tracking buckets */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
                 {[
-                  { label: 'Buyers', value: buyers.length, bg: '#f8fafc', color: COLORS.navy },
-                  { label: 'Sent', value: teaserSentCount, bg: '#dbeafe', color: '#1d4ed8' },
-                  { label: 'Interested', value: interestedCount, bg: '#ede9fe', color: '#6d28d9' },
-                  { label: 'NDA Signed', value: ndaSignedCount, bg: '#d1fae5', color: '#065f46' },
-                  { label: 'CIMs Sent', value: cimSentCount, bg: '#a7f3d0', color: '#065f46' },
+                  { label: 'Total Buyers',   value: buyers.length,           bg: '#f8fafc', color: COLORS.navy },
+                  { label: 'NDA Signed',     value: signedBuyers.length,     bg: '#d1fae5', color: '#065f46' },
+                  { label: 'Redlined',       value: redlinedBuyers.length,   bg: '#dbeafe', color: '#1e40af' },
+                  { label: 'Declined',       value: declinedBuyers.length,   bg: '#fef2f2', color: '#991b1b' },
+                  { label: 'Awaiting Reply', value: noReplyBuyers.length,    bg: '#fef3c7', color: '#92400e' },
+                  { label: '⚠ Safebox',      value: safeboxBuyers.length,    bg: '#fff7ed', color: '#c2410c' },
                 ].map(s => (
                   <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
                     <div style={{ fontSize: 10, color: s.color, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 700 }}>{s.label}</div>
@@ -1210,20 +1478,32 @@ export default function Home() {
                   </div>
                 ))}
               </div>
-              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, marginBottom: '1.25rem' }}>
-                <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>Activity log</div>
-                {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted }}>No activity yet.</div>}
-                {buyers.map((b, i) => (
-                  <div key={i} style={{ fontSize: 12, lineHeight: 2.2, color: COLORS.text, borderBottom: i < buyers.length - 1 ? '1px solid #f1f5f9' : 'none', padding: '2px 0' }}>
-                    {b.cimStatus === 'sent' ? `✅ ${b.name} (${b.company}) — NDA signed, full CIM delivered` :
-                      b.ndaStatus === 'declined' ? `❌ ${b.name} (${b.company}) — NDA declined, thank-you sent` :
-                        b.ndaStatus === 'sent' ? `✍️ ${b.name} (${b.company}) — Interested, NDA sent` :
-                          b.teaserStatus === 'not_interested' ? `❌ ${b.name} (${b.company}) — Not interested, thank-you sent` :
-                            b.teaserStatus === 'sent' ? `📧 ${b.name} (${b.company}) — Teaser sent, awaiting response` :
-                              `⏳ ${b.name} (${b.company}) — Pending`}
-                  </div>
-                ))}
+
+              {/* Buyer status list — same source as NDA tracking columns */}
+              <div style={{ background: '#f8fafc', borderRadius: 10, border: `1px solid ${COLORS.border}`, marginBottom: '1.25rem', overflow: 'hidden' }}>
+                <div style={{ fontSize: 11, color: COLORS.muted, padding: '10px 14px 6px', textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600, borderBottom: `1px solid ${COLORS.border}` }}>Buyer status</div>
+                {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, padding: '12px 14px' }}>No buyers added yet.</div>}
+                {buyers.map((b, i) => {
+                  const { icon, label, labelColor, labelBg } =
+                    b.replyType === 'signed'              ? { icon: '✅', label: 'NDA Signed',     labelColor: '#065f46', labelBg: '#d1fae5' } :
+                    b.replyType === 'redlined'            ? { icon: '✏️', label: 'Redlined',        labelColor: '#1e40af', labelBg: '#dbeafe' } :
+                    b.replyType === 'declined'            ? { icon: '❌', label: 'Declined',         labelColor: '#991b1b', labelBg: '#fef2f2' } :
+                    (b.lastReplyAt && !b.replyType)       ? { icon: '⚠️', label: 'Safebox',          labelColor: '#c2410c', labelBg: '#fff7ed' } :
+                    b.teaserStatus === 'sent'             ? { icon: '📧', label: 'Awaiting Reply',  labelColor: '#92400e', labelBg: '#fef3c7' } :
+                                                            { icon: '⏳', label: 'Pending',          labelColor: COLORS.muted, labelBg: '#f1f5f9' };
+                  return (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: i < buyers.length - 1 ? `1px solid ${COLORS.border}` : 'none', background: COLORS.white }}>
+                      <div style={{ width: 32, height: 32, borderRadius: 8, background: labelBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>{icon}</div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.navy }}>{b.name}</div>
+                        <div style={{ fontSize: 11, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.company} · {b.email}</div>
+                      </div>
+                      <span style={{ fontSize: 10, background: labelBg, color: labelColor, padding: '3px 10px', borderRadius: 20, fontWeight: 700, flexShrink: 0 }}>{label}</span>
+                    </div>
+                  );
+                })}
               </div>
+
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <button onClick={() => setStep(3)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
                 <button onClick={saveDeal} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>Save & Back to Dashboard</button>

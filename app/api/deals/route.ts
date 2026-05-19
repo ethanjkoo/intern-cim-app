@@ -4,12 +4,12 @@ import { getDb } from '../../lib/db';
 export async function GET() {
   try {
     const db = getDb();
-    const deals = db.prepare('SELECT * FROM deals ORDER BY created_at DESC').all();
-    const buyers = db.prepare('SELECT * FROM buyers').all();
+    const deals = db.prepare('SELECT * FROM deals ORDER BY created_at DESC').all() as Record<string, unknown>[];
+    const buyers = db.prepare('SELECT * FROM buyers').all() as Record<string, unknown>[];
 
-    const dealsWithBuyers = deals.map((deal: any) => ({
+    const dealsWithBuyers = deals.map(deal => ({
       ...deal,
-      buyers: buyers.filter((b: any) => b.deal_id === deal.id),
+      buyers: buyers.filter(b => b.deal_id === deal.id),
     }));
 
     return NextResponse.json({ deals: dealsWithBuyers });

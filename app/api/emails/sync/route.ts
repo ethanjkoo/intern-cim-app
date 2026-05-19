@@ -1,0 +1,229 @@
+// Required OAuth scope: ZohoCRM.modules.emails.READ
+//
+// GET /api/emails/sync?dealId=5
+//
+// For each buyer in the deal that has a zoho_record_id, fetches all emails
+// on their Zoho contact record, filters to inbound (sent: false), and checks
+// whether the email subject contains the deal name — matching replies that
+// arrive via normal email threading without any subject modification.
+//
+// On a match: classifies the reply, deduplicates on zoho_message_id,
+// stamps last_reply_at, and escalates nda_status if appropriate.
+
+import { NextRequest, NextResponse } from 'next/server';
+import { getDb } from '../../../lib/db';
+import { getZohoAccessToken } from '../../../lib/zoho';
+import { classifyEmail, subjectMatchesDeal } from '../../../lib/emailClassifier';
+
+interface ZohoEmail {
+  message_id: string;
+  subject: string;
+  content: string;
+  sent: boolean;
+  from: { email: string; user_name: string };
+  time: string;
+  // Zoho may use any of these — checked at runtime
+  attachments?: Array<unknown>;
+  attachment?: Array<unknown> | Record<string, unknown>;
+  has_attachment?: boolean | number;
+  attachment_count?: number;
+}
+
+interface BuyerRow {
+  id: number;
+  deal_id: number;
+  name: string;
+  email: string;
+  zoho_record_id: string;
+  zoho_module: string;
+  nda_status: string;
+  last_reply_at: string;
+  reply_type: string;
+}
+
+async function fetchEmailBody(contactId: string, module: string, messageId: string, accessToken: string): Promise<string> {
+  try {
+    const res = await fetch(
+      `https://www.zohoapis.com/crm/v8/${module}/${contactId}/Emails/${messageId}`,
+      { headers: { Authorization: `Zoho-oauthtoken ${accessToken}` } },
+    );
+    if (!res.ok) return '';
+    const data = await res.json();
+    // v8 View Email returns { Emails: [{ content: "...", ... }] }
+    return (data?.Emails?.[0]?.content ?? '') as string;
+  } catch {
+    return '';
+  }
+}
+
+async function fetchContactEmails(contactId: string, module: string, accessToken: string): Promise<ZohoEmail[]> {
+  const all: ZohoEmail[] = [];
+  let nextIndex: string | undefined;
+
+  let pages = 0;
+  do {
+    const url = new URL(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/emails`);
+    if (nextIndex) url.searchParams.set('next_index', nextIndex);
+
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
+    });
+    if (res.status === 204) break;
+
+    const data = await res.json();
+    const page = (data.Emails ?? data.data ?? []) as ZohoEmail[];
+    all.push(...page);
+    pages++;
+
+    nextIndex = (data.info?.more_records && pages < 3) ? data.info.next_index : undefined;
+  } while (nextIndex);
+
+  return all;
+}
+
+const STATUS_RANK: Record<string, number> = {
+  nda_signed: 4, redlined: 3, declined: 2, replied: 1, no_response: 0, none: 0,
+};
+
+function higherStatus(a: string, b: string): string {
+  return (STATUS_RANK[a] ?? 0) >= (STATUS_RANK[b] ?? 0) ? a : b;
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const dealIdParam = searchParams.get('dealId');
+
+    if (!dealIdParam) {
+      return NextResponse.json({ error: 'dealId is required' }, { status: 400 });
+    }
+
+    const dealId = parseInt(dealIdParam, 10);
+    const db = getDb();
+
+    const deal = db.prepare('SELECT id, name FROM deals WHERE id = ?').get(dealId) as { id: number; name: string } | undefined;
+    if (!deal) {
+      return NextResponse.json({ error: 'Deal not found' }, { status: 404 });
+    }
+
+    const buyers = db.prepare(
+      "SELECT * FROM buyers WHERE deal_id = ? AND zoho_record_id != '' AND zoho_record_id IS NOT NULL"
+    ).all(dealId) as BuyerRow[];
+
+    if (buyers.length === 0) {
+      return NextResponse.json({ synced: 0, updated: 0, message: 'No buyers with Zoho records' });
+    }
+
+    const accessToken = await getZohoAccessToken();
+
+    const seenCheck   = db.prepare('SELECT id, has_attachment, classified_status FROM email_events WHERE zoho_message_id = ?');
+    const insertEvent = db.prepare(`
+      INSERT OR IGNORE INTO email_events
+        (zoho_message_id, deal_id, buyer_id, direction, classified_status, subject, received_at, has_attachment)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const fixAttachment  = db.prepare('UPDATE email_events SET has_attachment = 1 WHERE zoho_message_id = ?');
+    const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
+    const updateReplyStamp = db.prepare("UPDATE buyers SET last_reply_at = ? WHERE id = ? AND (last_reply_at = '' OR last_reply_at < ?)");
+    // signed and redlined are peers — both rank 2, bidirectional transitions allowed.
+    // declined is the floor — signed/redlined never downgrade to declined.
+    const REPLY_RANK: Record<string, number> = { signed: 2, redlined: 2, declined: 1 };
+    const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
+    const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");
+
+    let totalSynced = 0;
+    let totalUpdated = 0;
+
+    for (const buyer of buyers) {
+      let emails: ZohoEmail[];
+      try {
+        emails = await fetchContactEmails(buyer.zoho_record_id, buyer.zoho_module || 'Contacts', accessToken);
+      } catch (err) {
+        console.error(`[EmailSync] Failed to fetch emails for contact ${buyer.zoho_record_id}:`, err);
+        continue;
+      }
+
+      const inbound = emails.filter(e => e.sent === false);
+      const matching = inbound.filter(e => subjectMatchesDeal(e.subject ?? '', deal.name));
+      totalSynced += matching.length;
+
+      for (const email of matching) {
+        if (!email.message_id) continue;
+
+        const hasAttachment =
+          (Array.isArray(email.attachments) && email.attachments.length > 0) ||
+          (Array.isArray(email.attachment) && email.attachment.length > 0) ||
+          email.has_attachment === true || email.has_attachment === 1 ||
+          (typeof email.attachment_count === 'number' && email.attachment_count > 0);
+
+        const seen = seenCheck.get(email.message_id) as { id: number; has_attachment: number; classified_status: string } | undefined;
+        const receivedAt = email.time ?? '';
+
+        if (seen) {
+          // Only correct has_attachment if it was wrongly stored as 0.
+          if (seen.has_attachment === 0 && hasAttachment) {
+            fixAttachment.run(email.message_id);
+          }
+          continue;
+        }
+
+        // New email — fetch full body so the classifier can use actual content
+        const body = await fetchEmailBody(buyer.zoho_record_id, buyer.zoho_module || 'Contacts', email.message_id, accessToken);
+        const rawStatus = classifyEmail(email.subject ?? '', body);
+
+        // nda_signed keywords without an attachment → route to safebox for manual review
+        const status = (rawStatus === 'nda_signed' && !hasAttachment) ? 'replied' : rawStatus;
+
+        // attachment is the tiebreaker when the classifier has no keyword signal
+        const classifiedReplyType =
+          status === 'nda_signed'  ? 'signed' :
+          status === 'redlined'    ? 'redlined' :
+          status === 'declined'    ? 'declined' :
+          status === 'no_response' ? null :
+          hasAttachment            ? 'signed' : 'declined';
+
+        const syncTx = db.transaction(() => {
+          insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0);
+
+          // Stamp last_reply_at with the most recent matching reply
+          updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
+
+          // Update reply_type — never downgrade to declined, but signed↔redlined is bidirectional
+          if (classifiedReplyType) {
+            const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
+            const newRank = REPLY_RANK[classifiedReplyType] ?? 0;
+            const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
+            if (shouldUpdate) {
+              setReplyType.run(classifiedReplyType, buyer.id);
+              buyer.reply_type = classifiedReplyType;
+            }
+          }
+
+          // Escalate nda_status if the classification warrants it
+          const newStatus = higherStatus(status, buyer.nda_status);
+          if (newStatus !== buyer.nda_status && STATUS_RANK[newStatus] > STATUS_RANK['replied']) {
+            updateNdaStatus.run(newStatus, buyer.id);
+            buyer.nda_status = newStatus;
+            totalUpdated++;
+          } else if (!buyer.last_reply_at || buyer.last_reply_at < receivedAt) {
+            if (!buyer.last_reply_at) totalUpdated++;
+            buyer.last_reply_at = receivedAt;
+          }
+        });
+
+        syncTx();
+      }
+
+      updateSyncStamp.run(buyer.id);
+    }
+
+    return NextResponse.json({ synced: totalSynced, updated: totalUpdated, dealId });
+
+  } catch (error) {
+    console.error('[EmailSync] Error:', error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : 'Unknown error' },
+      { status: 500 }
+    );
+  }
+}

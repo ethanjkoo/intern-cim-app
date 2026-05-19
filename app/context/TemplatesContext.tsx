@@ -11,6 +11,7 @@ export type Templates = {
   nda: EmailTemplate;
   cim: EmailTemplate;
   thankyou: EmailTemplate;
+  followup: EmailTemplate;
 };
 
 const defaultTemplates: Templates = {
@@ -29,6 +30,10 @@ const defaultTemplates: Templates = {
   thankyou: {
     subject: 'Thank You — [Deal Name] Opportunity',
     body: `Dear [Buyer Name],\n\nThank you for taking the time to consider this opportunity. We understand it may not be the right fit at this time.\n\nWe hope to work together on a future transaction.\n\n[Signature]`,
+  },
+  followup: {
+    subject: 'Following Up — [Deal Name]',
+    body: `Dear [Buyer Name],\n\nI wanted to follow up on my previous email regarding [Deal Name].\n\nPlease let us know if you have had a chance to review the materials or if you have any questions — we would be happy to discuss further.\n\n[Signature]`,
   },
 };
 

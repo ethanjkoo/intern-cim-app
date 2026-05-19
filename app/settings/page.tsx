@@ -7,7 +7,7 @@ export default function Settings() {
   const [activeTab, setActiveTab] = useState<'company' | 'templates' | 'integrations'>('company');
   const [testEmailState, setTestEmailState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [testEmailMessage, setTestEmailMessage] = useState('');
-  const [activeTemplate, setActiveTemplate] = useState<'teaser' | 'nda' | 'cim' | 'thankyou'>('teaser');
+  const [activeTemplate, setActiveTemplate] = useState<'teaser' | 'nda' | 'cim' | 'thankyou' | 'followup'>('teaser');
   const { templates, updateTemplate } = useTemplates();
 
   const [company, setCompany] = useState({
@@ -211,10 +211,11 @@ export default function Settings() {
                 {/* Template selector */}
                 <div style={{ display: 'flex', gap: 4, marginBottom: '1.25rem' }}>
                   {([
-                    { id: 'teaser', label: '📤 Teaser', color: '#185fa5', bg: '#e6f1fb' },
-                    { id: 'nda', label: '🤝 NDA', color: '#6b21a8', bg: '#f3e8ff' },
-                    { id: 'cim', label: '📋 CIM', color: '#27500a', bg: '#f0f7ee' },
-                    { id: 'thankyou', label: '🙏 Thank You', color: '#92400e', bg: '#fef3c7' },
+                    { id: 'teaser',   label: '📤 Teaser',     color: '#185fa5', bg: '#e6f1fb' },
+                    { id: 'nda',      label: '🤝 NDA',        color: '#6b21a8', bg: '#f3e8ff' },
+                    { id: 'cim',      label: '📋 CIM',        color: '#27500a', bg: '#f0f7ee' },
+                    { id: 'thankyou', label: '🙏 Thank You',  color: '#92400e', bg: '#fef3c7' },
+                    { id: 'followup', label: '↩ Follow-Up',  color: '#0e7490', bg: '#ecfeff' },
                   ] as const).map(t => (
                     <button key={t.id} onClick={() => setActiveTemplate(t.id)}
                       style={{ flex: 1, fontSize: 11, padding: '8px 4px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${activeTemplate === t.id ? t.color : '#e5e7eb'}`, background: activeTemplate === t.id ? t.bg : '#fff', color: activeTemplate === t.id ? t.color : '#374151', fontWeight: activeTemplate === t.id ? 600 : 400 }}>

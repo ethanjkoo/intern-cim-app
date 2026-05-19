@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import fs from 'fs';
 import path from 'path';
 
 const DB_PATH = path.join(process.cwd(), 'data', 'ardent.db');
@@ -7,7 +8,6 @@ let db: Database.Database;
 
 export function getDb(): Database.Database {
   if (!db) {
-    const fs = require('fs');
     const dir = path.join(process.cwd(), 'data');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     
@@ -82,14 +82,53 @@ function initializeSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip, attempted_at);
   `);
 
-  // Safe column migrations
+  // Safe column migrations for buyers
   try { db.exec("ALTER TABLE buyers ADD COLUMN zoho_record_id TEXT DEFAULT ''"); } catch {}
   try { db.exec("ALTER TABLE buyers ADD COLUMN zoho_module TEXT DEFAULT 'Contacts'"); } catch {}
+  try { db.exec("ALTER TABLE buyers ADD COLUMN last_email_sync TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE buyers ADD COLUMN last_reply_at TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE buyers ADD COLUMN reply_type TEXT DEFAULT ''"); } catch {}
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS email_quota (
       date TEXT NOT NULL UNIQUE,
       sent_count INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS email_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      zoho_message_id TEXT NOT NULL UNIQUE,
+      deal_id INTEGER NOT NULL,
+      buyer_id INTEGER NOT NULL,
+      direction TEXT NOT NULL CHECK(direction IN ('in', 'out')),
+      classified_status TEXT NOT NULL DEFAULT '',
+      subject TEXT DEFAULT '',
+      received_at TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (deal_id) REFERENCES deals(id) ON DELETE CASCADE,
+      FOREIGN KEY (buyer_id) REFERENCES buyers(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_email_events_deal ON email_events(deal_id);
+    CREATE INDEX IF NOT EXISTS idx_email_events_buyer ON email_events(buyer_id);
   `);
+
+  // Safe column migration for email_events (for installs before has_attachment was added)
+  try { db.exec('ALTER TABLE email_events ADD COLUMN has_attachment INTEGER DEFAULT 0'); } catch {}
+}
+
+const DAILY_QUOTA = 100;
+
+export function checkQuota(dbInstance: Database.Database): { count: number; exceeded: boolean; today: string } {
+  const today = new Date().toISOString().slice(0, 10);
+  const row = dbInstance.prepare('SELECT sent_count FROM email_quota WHERE date = ?').get(today) as { sent_count: number } | undefined;
+  const count = row?.sent_count ?? 0;
+  return { count, exceeded: count >= DAILY_QUOTA, today };
+}
+
+export function incrementQuota(dbInstance: Database.Database, today: string): void {
+  dbInstance.prepare(`
+    INSERT INTO email_quota (date, sent_count) VALUES (?, 1)
+    ON CONFLICT(date) DO UPDATE SET sent_count = sent_count + 1
+  `).run(today);
 }

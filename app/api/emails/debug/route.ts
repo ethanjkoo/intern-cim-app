@@ -1,10 +1,11 @@
-// Debug route — shows raw Zoho email data for a buyer
-// GET /api/emails/debug?buyerId=5
+// Debug route — shows raw Zoho email data + classifier breakdown for a buyer
+// GET /api/emails/debug?buyerId=5&dealId=1
 // Visit in browser, check the JSON response
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
 import { getZohoAccessToken } from '../../../lib/zoho';
+import { classifyEmailDebug, subjectMatchesDeal } from '../../../lib/emailClassifier';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -33,6 +34,8 @@ export async function GET(req: NextRequest) {
   const v8Res = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/emails`, { headers });
   const v8Raw = await v8Res.json();
 
+  const v8Emails = (v8Raw.Emails ?? v8Raw.data ?? []) as Record<string, unknown>[];
+
   const summarise = (raw: Record<string, unknown>, status: number) => {
     const emails = (raw.Emails ?? raw.data ?? []) as Record<string, unknown>[];
     const inbound = emails.filter(e => e.sent === false);
@@ -42,7 +45,6 @@ export async function GET(req: NextRequest) {
       inbound: inbound.length,
       outbound: emails.filter(e => e.sent === true).length,
       raw_if_empty: emails.length === 0 ? raw : undefined,
-      // Full raw objects for the first 3 inbound emails — shows all fields Zoho returns
       first_inbound_raw: inbound.slice(0, 3),
       emails: emails.map(e => ({
         message_id: e.message_id,
@@ -50,12 +52,10 @@ export async function GET(req: NextRequest) {
         sent: e.sent,
         time: e.time,
         from: e.from,
-        // Show every attachment-related key present
         attachments: e.attachments,
         attachment: (e as Record<string, unknown>).attachment,
         has_attachment: (e as Record<string, unknown>).has_attachment,
         attachment_count: (e as Record<string, unknown>).attachment_count,
-        // All top-level keys so nothing is hidden
         all_keys: Object.keys(e),
         subject_contains_deal_name: typeof e.subject === 'string' && typeof deal?.name === 'string'
           ? e.subject.toLowerCase().includes((deal.name as string).toLowerCase())
@@ -64,11 +64,9 @@ export async function GET(req: NextRequest) {
     };
   };
 
-  // Test several candidate URL patterns for fetching email body content
-  const v8Emails = (v8Raw.Emails ?? v8Raw.data ?? []) as Record<string, unknown>[];
   const firstInbound = v8Emails.find(e => e.sent === false);
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- probing unknown Zoho API shapes
   const extractContent = (j: any): string => {
     if (!j) return '(null response)';
     const candidates = [
@@ -85,7 +83,6 @@ export async function GET(req: NextRequest) {
     const msgId    = firstInbound.message_id as string;
     const threadId = firstInbound.thread_id  as string | undefined;
 
-    // THE FIX: capital "Emails" in the path — docs show /Emails/{message_id} not /emails/{message_id}
     const rA = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/Emails/${msgId}`, { headers });
     const jA = await rA.json().catch(() => null);
     bodyTests['A_capital_Emails_crm'] = {
@@ -96,7 +93,6 @@ export async function GET(req: NextRequest) {
       all_keys: jA?.Emails?.[0] ? Object.keys(jA.Emails[0]) : [],
     };
 
-    // Also try without /crm/ prefix (docs example: zohoapis.com/v8/... not zohoapis.com/crm/v8/...)
     const rB = await fetch(`https://www.zohoapis.com/v8/${module}/${contactId}/Emails/${msgId}`, { headers });
     const jB = await rB.json().catch(() => null);
     bodyTests['B_capital_Emails_no_crm'] = {
@@ -106,7 +102,6 @@ export async function GET(req: NextRequest) {
         : extractContent(jB),
     };
 
-    // Prior lowercase tests (kept for comparison)
     const r1 = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/emails/${msgId}`, { headers });
     const j1 = await r1.json().catch(() => null);
     bodyTests['1_lowercase_emails'] = { status: r1.status, content: extractContent(j1) };
@@ -120,12 +115,49 @@ export async function GET(req: NextRequest) {
     bodyTests['note'] = 'No inbound emails found to test with';
   }
 
-  // ── Zoho Mail API ────────────────────────────────────────────────────────
-  // The CRM API never returns body content. Test if the current token also
+  // ── Classifier breakdown for each inbound matching email ─────────────────
+  const classifierResults: unknown[] = [];
+  const matchingInbound = v8Emails.filter(
+    e => e.sent === false && subjectMatchesDeal((e.subject as string) ?? '', (deal?.name as string) ?? '')
+  );
+
+  for (const email of matchingInbound) {
+    const msgId = email.message_id as string;
+    let body = '';
+    if (msgId) {
+      const bodyRes = await fetch(
+        `https://www.zohoapis.com/crm/v8/${module}/${contactId}/Emails/${msgId}`,
+        { headers }
+      );
+      if (bodyRes.ok) {
+        const bodyJson = await bodyRes.json().catch(() => null);
+        body = (bodyJson?.Emails?.[0]?.content ?? '') as string;
+      }
+    }
+
+    const subject = (email.subject as string) ?? '';
+    const debug = classifyEmailDebug(subject, body);
+
+    classifierResults.push({
+      message_id: msgId,
+      subject,
+      time: email.time,
+      raw_body_preview: body.slice(0, 500),
+      classifier: {
+        cleaned_text_preview: debug.cleanedText.slice(0, 500),
+        scores: debug.scores,
+        min_score_threshold: 5,
+        result: debug.result,
+        firing_rules: debug.firingRules,
+      },
+    });
+  }
+
   return NextResponse.json({
     buyer: { id: buyer.id, name: buyer.name, email: buyer.email, zoho_record_id: contactId, zoho_module: module },
     deal: { id: deal?.id, name: deal?.name },
     v8: summarise(v8Raw, v8Res.status),
     body_tests: bodyTests,
+    classifier_breakdown: classifierResults,
   });
 }

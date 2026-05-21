@@ -13,6 +13,7 @@ type Buyer = {
   zohoRecordId?: string;
   zohoModule?: string;
   lastReplyAt?: string;
+  lastReplySubject?: string;
   replyType?: 'signed' | 'redlined' | 'declined' | '';
 };
 
@@ -30,6 +31,7 @@ function mapBuyer(b: Record<string, unknown>): Buyer {
     zohoRecordId: b.zoho_record_id as string,
     zohoModule: b.zoho_module as string,
     lastReplyAt: b.last_reply_at as string,
+    lastReplySubject: (b.last_reply_subject as string) || undefined,
     replyType: ((b.reply_type as string) || '') as Buyer['replyType'],
   };
 }
@@ -51,8 +53,9 @@ async function sendViaZoho(params: {
   subject: string;
   body: string;
   files: (File | null)[];
+  fresh?: boolean;
 }): Promise<{ success: boolean; error?: string }> {
-  const { emailType, buyer, dealId, dealName, subject, body, files } = params;
+  const { emailType, buyer, dealId, dealName, subject, body, files, fresh } = params;
   const validFiles = files.filter((f): f is File => !!f);
   const filesBase64 = await Promise.all(validFiles.map(fileToBase64));
   const fileNames   = validFiles.map(f => f.name);
@@ -64,6 +67,7 @@ async function sendViaZoho(params: {
       filesBase64, fileNames,
       zohoRecordId: buyer.zohoRecordId,
       zohoModule: buyer.zohoModule,
+      fresh: fresh ?? false,
     }),
   });
   return res.json();
@@ -87,7 +91,6 @@ type Modal =
   | { type: 'send_success'; count: number }
   | { type: 'send_error' }
   | { type: 'email_templates' }
-  | { type: 'crm_picker' }
   | null;
 
 const COLORS = {
@@ -134,9 +137,7 @@ export default function Home() {
   const [cimFile, setCimFile] = useState<File | null>(null);
   const [ndaFile, setNdaFile] = useState<File | null>(null);
   const [buyers, setBuyers] = useState<Buyer[]>([]);
-  const [buyerName, setBuyerName] = useState('');
-  const [buyerEmail, setBuyerEmail] = useState('');
-  const [buyerCompany, setBuyerCompany] = useState('');
+
   const company = { signature: 'Best regards,\nArdent Advisory Group' };
   const { templates } = useTemplates();
 
@@ -177,6 +178,9 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (step === 1) {
+      setCrmSearch(''); setCrmSelected(new Set()); loadCrmContacts(1, '', false);
+    }
     if (step === 2) {
       setTeaserSelected(new Set(buyers.map(b => b.email)));
     }
@@ -358,12 +362,6 @@ export default function Home() {
     await loadDeals();
   };
 
-  const addBuyer = () => {
-    if (!buyerName || !buyerEmail) return;
-    setBuyers(prev => [...prev, { name: buyerName, email: buyerEmail, company: buyerCompany, teaserStatus: 'pending', ndaStatus: 'none', cimStatus: 'none' }]);
-    setBuyerName(''); setBuyerEmail(''); setBuyerCompany('');
-  };
-
   const sendTeaser = async () => {
     if (!teaserFile) {
       showToast('Please attach the teaser file before sending. Go back to "Upload Docs" to select it.', false);
@@ -409,7 +407,7 @@ export default function Home() {
     const dealId = activeDeal?.id ?? 0;
     setBuyerLoading(prev => ({ ...prev, [i]: true }));
     const { subject, body } = resolveTemplate('teaser', buyer.name);
-    const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
+    const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
     if (result.success) {
       if (buyer.id) await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
       showToast(`Teaser resent to ${buyer.name}`, true);
@@ -431,7 +429,7 @@ export default function Home() {
     let success = 0, fail = 0;
     for (const buyer of noReply) {
       const { subject, body } = resolveTemplate('teaser', buyer.name);
-      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
+      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
       if (result.success) {
         if (buyer.id) await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
         success++;
@@ -479,8 +477,13 @@ export default function Home() {
   };
 
   const openCompose = (emailType: keyof Templates, buyerIndex: number) => {
-    const { subject, body } = resolveTemplate(emailType, buyers[buyerIndex]?.name);
-    setComposeSubject(subject);
+    const buyer = buyers[buyerIndex];
+    const { subject, body } = resolveTemplate(emailType, buyer?.name);
+    const resolvedSubject =
+      buyer?.lastReplySubject && ['thankyou', 'cim', 'followup'].includes(emailType)
+        ? (buyer.lastReplySubject.startsWith('Re:') ? buyer.lastReplySubject : `Re: ${buyer.lastReplySubject}`)
+        : subject;
+    setComposeSubject(resolvedSubject);
     setComposeBody(body);
     setComposeExtraFile(null);
     setComposeSending(false);
@@ -538,6 +541,78 @@ export default function Home() {
     }}>
       {toast.ok ? '✓ ' : '✗ '}{toast.msg}
     </div>
+  );
+
+  type NdaBucket = 'noReply' | 'signed' | 'redlined' | 'declined' | 'safebox';
+
+  const BuyerCard = ({ b, i, bg, border, avatarBg, bucket }: { b: Buyer; i: number; bg: string; border: string; avatarBg: string; bucket: NdaBucket }) => {
+    const btnBase: React.CSSProperties = { fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: 'pointer', border: 'none', fontWeight: 600, flex: 1 };
+    return (
+      <div style={{ background: bg, borderRadius: 12, border: `1px solid ${border}`, padding: '12px 14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
+          <div style={{ width: 30, height: 30, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</div>
+            <div style={{ fontSize: 10, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.company || b.email}</div>
+          </div>
+        </div>
+
+        {bucket === 'noReply' && (
+          buyerLoading[i] ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
+          ) : (
+            <div style={{ display: 'flex', gap: 5 }}>
+              <button onClick={() => resendTeaser(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>↩ Resend</button>
+              <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
+            </div>
+          )
+        )}
+
+        {bucket === 'signed' && (
+          <div style={{ display: 'flex', gap: 5 }}>
+            {b.cimStatus === 'sent' ? (
+              <div style={{ ...btnBase, flex: 1, background: '#dcfce7', color: '#166534', textAlign: 'center', lineHeight: '28px', borderRadius: 8, fontSize: 11, fontWeight: 600 }}>✓ CIM Sent</div>
+            ) : (
+              <button onClick={() => openCompose('cim', i)} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>📋 Send CIM</button>
+            )}
+            <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
+          </div>
+        )}
+
+        {bucket === 'redlined' && (
+          replyingNda[i] ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
+          ) : (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button onClick={() => replyToRedline(i, 'accept')} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>Accept</button>
+              <button onClick={() => replyToRedline(i, 'decline')} style={{ ...btnBase, background: COLORS.red, color: '#fff' }}>Decline</button>
+            </div>
+          )
+        )}
+
+        {bucket === 'declined' && (
+          <button onClick={() => openCompose('thankyou', i)} style={{ ...btnBase, width: '100%', background: COLORS.purple, color: '#fff' }}>🙏 Send Thank You</button>
+        )}
+
+        {bucket === 'safebox' && (
+          <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, width: '100%', background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
+        )}
+      </div>
+    );
+  };
+
+  const ColHeader = ({ text, count, color, bg, action }: { text: string; count: number; color: string; bg: string; action?: React.ReactNode }) => (
+    <div style={{ marginBottom: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: action ? 6 : 0 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color, background: bg, padding: '3px 9px', borderRadius: 20 }}>{text}</div>
+        <div style={{ fontSize: 11, color: COLORS.muted }}>{count} buyer{count !== 1 ? 's' : ''}</div>
+      </div>
+      {action && <div>{action}</div>}
+    </div>
+  );
+
+  const NdaEmpty = ({ msg }: { msg: string }) => (
+    <div style={{ fontSize: 12, color: COLORS.muted, padding: '12px 14px', background: '#f8fafc', borderRadius: 12, border: `1px solid ${COLORS.border}` }}>{msg}</div>
   );
 
   const Spinner = ({ light = false }: { light?: boolean }) => (
@@ -760,91 +835,6 @@ export default function Home() {
       );
     }
 
-    if (modal.type === 'crm_picker') {
-      const addSelected = () => {
-        const toAdd = crmContacts
-          .filter(c => crmSelected.has(c.email) && c.email)
-          .filter(c => !buyers.some(b => b.email === c.email))
-          .map(c => ({ name: c.name, email: c.email, company: c.company, teaserStatus: 'pending' as const, ndaStatus: 'none' as const, cimStatus: 'none' as const, zohoRecordId: c.id, zohoModule: c.module }));
-        setBuyers(prev => [...prev, ...toAdd]);
-        setCrmSelected(new Set());
-        if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current);
-        setModal(null);
-      };
-
-      const handleCrmSearch = (val: string) => {
-        setCrmSearch(val);
-        if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current);
-        crmDebounceRef.current = setTimeout(() => loadCrmContacts(1, val, false), 400);
-      };
-
-      const toggleSelect = (email: string) => {
-        setCrmSelected(prev => {
-          const next = new Set(prev);
-          next.has(email) ? next.delete(email) : next.add(email);
-          return next;
-        });
-      };
-
-      return (
-        <div style={overlayStyle} onClick={() => { if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current); setModal(null); }}>
-          <div style={{ ...boxStyle, maxWidth: 600 }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Add from CRM</div>
-                <div style={{ fontSize: 12, color: COLORS.muted }}>Select contacts from Zoho CRM</div>
-              </div>
-              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8 }}>✕</button>
-            </div>
-
-            <input
-              value={crmSearch}
-              onChange={e => handleCrmSearch(e.target.value)}
-              placeholder="Search by name, email, or company…"
-              style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', marginBottom: '0.75rem', boxSizing: 'border-box', color: COLORS.text }}
-            />
-
-            <div ref={crmListRef} style={{ maxHeight: 340, overflowY: 'auto', border: `1px solid ${COLORS.border}`, borderRadius: 10, marginBottom: '0.75rem' }}>
-              {crmLoading && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>Loading…</div>}
-              {!crmLoading && crmContacts.length === 0 && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>No contacts found</div>}
-              {!crmLoading && crmContacts.map(c => {
-                const selected = crmSelected.has(c.email);
-                const already = buyers.some(b => b.email === c.email);
-                return (
-                  <div key={c.id}
-                    onClick={() => !already && toggleSelect(c.email)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: `1px solid #f8fafc`, background: selected ? '#eff6ff' : '#fff', cursor: already ? 'not-allowed' : 'pointer', opacity: already ? 0.5 : 1 }}>
-                    <input type="checkbox" checked={selected} readOnly disabled={already} style={{ width: 15, height: 15, accentColor: COLORS.accent, flexShrink: 0 }} />
-                    <div style={{ width: 30, height: 30, borderRadius: 7, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
-                      {c.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{c.name}{already && <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400, marginLeft: 6 }}>(already added)</span>}</div>
-                      <div style={{ fontSize: 11, color: COLORS.muted }}>{c.company}{c.company && c.email && ' · '}{c.email}</div>
-                    </div>
-                  </div>
-                );
-              })}
-              {!crmLoading && crmHasMore && (
-                <div style={{ padding: '10px', textAlign: 'center' }}>
-                  <button onClick={() => loadCrmContacts(crmPage + 1, crmSearch, true)} style={{ fontSize: 12, padding: '6px 16px', borderRadius: 7, border: `1px solid ${COLORS.border}`, background: '#fff', color: COLORS.navy, cursor: 'pointer' }}>Load more</button>
-                </div>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, color: COLORS.muted }}>{crmSelected.size > 0 ? `${crmSelected.size} selected` : 'No contacts selected'}</span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>Cancel</button>
-                <button onClick={addSelected} disabled={crmSelected.size === 0} style={{ background: crmSelected.size > 0 ? COLORS.accent : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: crmSelected.size > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
-                  Add {crmSelected.size > 0 ? crmSelected.size : ''} Selected
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
 
     return null;
   };
@@ -1157,59 +1147,104 @@ export default function Home() {
           )}
 
           {/* Step 1 — Add Buyers */}
-          {step === 1 && (
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {step === 1 && (() => {
+            const addSelected = () => {
+              const toAdd = crmContacts
+                .filter(c => crmSelected.has(c.email) && c.email)
+                .filter(c => !buyers.some(b => b.email === c.email))
+                .map(c => ({ name: c.name, email: c.email, company: c.company, teaserStatus: 'pending' as const, ndaStatus: 'none' as const, cimStatus: 'none' as const, zohoRecordId: c.id, zohoModule: c.module }));
+              setBuyers(prev => [...prev, ...toAdd]);
+              setCrmSelected(new Set());
+            };
+            const handleCrmSearch = (val: string) => {
+              setCrmSearch(val);
+              if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current);
+              crmDebounceRef.current = setTimeout(() => loadCrmContacts(1, val, false), 400);
+            };
+            const toggleSelect = (email: string) => {
+              setCrmSelected(prev => { const next = new Set(prev); next.has(email) ? next.delete(email) : next.add(email); return next; });
+            };
+            return (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
                   <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>👥</div>
                   <div>
                     <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Add Buyers</div>
-                    <div style={{ fontSize: 12, color: COLORS.muted }}>Add potential buyers who will receive the teaser</div>
+                    <div style={{ fontSize: 12, color: COLORS.muted }}>Search and select contacts from Zoho CRM</div>
                   </div>
                 </div>
-                <button
-                  onClick={() => { setCrmSearch(''); setCrmSelected(new Set()); setModal({ type: 'crm_picker' }); loadCrmContacts(1, '', false); }}
-                  style={{ fontSize: 12, padding: '8px 14px', borderRadius: 8, border: `1px solid ${COLORS.accent}`, background: '#eff6ff', color: COLORS.accent, cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  👤 Add from CRM
-                </button>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-                {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, padding: '8px 0' }}>No buyers added yet.</div>}
-                {buyers.map((b, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.border}` }}>
-                    <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{b.name}</div>
-                      <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
+
+                <input
+                  value={crmSearch}
+                  onChange={e => handleCrmSearch(e.target.value)}
+                  placeholder="Search by name, email, or company…"
+                  style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', marginBottom: '0.75rem', boxSizing: 'border-box', color: COLORS.text }}
+                />
+
+                <div ref={crmListRef} style={{ maxHeight: 280, overflowY: 'auto', border: `1px solid ${COLORS.border}`, borderRadius: 10, marginBottom: '0.75rem' }}>
+                  {crmLoading && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>Loading…</div>}
+                  {!crmLoading && crmContacts.length === 0 && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>No contacts found</div>}
+                  {!crmLoading && crmContacts.map(c => {
+                    const selected = crmSelected.has(c.email);
+                    const already = buyers.some(b => b.email === c.email);
+                    return (
+                      <div key={c.id}
+                        onClick={() => !already && toggleSelect(c.email)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: `1px solid #f8fafc`, background: selected ? '#eff6ff' : '#fff', cursor: already ? 'not-allowed' : 'pointer', opacity: already ? 0.5 : 1 }}>
+                        <input type="checkbox" checked={selected} readOnly disabled={already} style={{ width: 15, height: 15, accentColor: COLORS.accent, flexShrink: 0 }} />
+                        <div style={{ width: 30, height: 30, borderRadius: 7, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
+                          {c.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{c.name}{already && <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400, marginLeft: 6 }}>(already added)</span>}</div>
+                          <div style={{ fontSize: 11, color: COLORS.muted }}>{c.company}{c.company && c.email && ' · '}{c.email}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {!crmLoading && crmHasMore && (
+                    <div style={{ padding: '10px', textAlign: 'center' }}>
+                      <button onClick={() => loadCrmContacts(crmPage + 1, crmSearch, true)} style={{ fontSize: 12, padding: '6px 16px', borderRadius: 7, border: `1px solid ${COLORS.border}`, background: '#fff', color: COLORS.navy, cursor: 'pointer' }}>Load more</button>
                     </div>
-                    <button onClick={async () => {
-                      if (b.id) await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
-                      setBuyers(buyers.filter((_, j) => j !== i));
-                    }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+                  <span style={{ fontSize: 12, color: COLORS.muted }}>{crmSelected.size > 0 ? `${crmSelected.size} selected` : 'No contacts selected'}</span>
+                  <button onClick={addSelected} disabled={crmSelected.size === 0} style={{ background: crmSelected.size > 0 ? COLORS.accent : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: crmSelected.size > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+                    Add {crmSelected.size > 0 ? crmSelected.size : ''} Selected
+                  </button>
+                </div>
+
+                {buyers.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: '1.25rem' }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.muted, marginBottom: 2 }}>Added ({buyers.length})</div>
+                    {buyers.map((b, i) => (
+                      <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.border}` }}>
+                        <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{b.name}</div>
+                          <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
+                        </div>
+                        <button onClick={async () => {
+                          if (b.id) await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
+                          setBuyers(buyers.filter((_, j) => j !== i));
+                        }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <button onClick={() => setStep(0)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
+                  <button onClick={() => setStep(2)} disabled={buyers.length === 0}
+                    style={{ background: buyers.length > 0 ? COLORS.navy : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: buyers.length > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+                    Review & Send →
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: 8, marginBottom: '1.25rem' }}>
-                {[
-                  { value: buyerName, setter: setBuyerName, placeholder: 'Full name' },
-                  { value: buyerCompany, setter: setBuyerCompany, placeholder: 'Company' },
-                  { value: buyerEmail, setter: setBuyerEmail, placeholder: 'Email' },
-                ].map((f, i) => (
-                  <input key={i} value={f.value} onChange={e => f.setter(e.target.value)} placeholder={f.placeholder}
-                    onKeyDown={e => e.key === 'Enter' && addBuyer()}
-                    style={{ fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', background: '#fafafa', color: COLORS.text }} />
-                ))}
-                <button onClick={addBuyer} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>+ Add</button>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <button onClick={() => setStep(0)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
-                <button onClick={() => setStep(2)} disabled={buyers.length === 0}
-                  style={{ background: buyers.length > 0 ? COLORS.navy : '#cbd5e1', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: buyers.length > 0 ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
-                  Review & Send →
-                </button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Step 2 — Send Teaser */}
           {step === 2 && (
@@ -1315,135 +1350,62 @@ export default function Home() {
                   {isSyncing ? <><Spinner />Syncing…</> : '↩ Sync Replies'}
                 </button>
               </div>
-              {(() => {
-                const noResponse = noReplyBuyers;
-                const signed     = signedBuyers;
-                const redlined   = redlinedBuyers;
-                const declined   = declinedBuyers;
-                const safebox    = safeboxBuyers;
-                type Bucket = 'noReply' | 'signed' | 'redlined' | 'declined' | 'safebox';
-                const BuyerCard = ({ b, i, bg, border, avatarBg, bucket }: { b: Buyer; i: number; bg: string; border: string; avatarBg: string; bucket: Bucket }) => {
-                  const btnBase: React.CSSProperties = { fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: 'pointer', border: 'none', fontWeight: 600, flex: 1 };
-                  return (
-                    <div style={{ background: bg, borderRadius: 12, border: `1px solid ${border}`, padding: '12px 14px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
-                        <div style={{ width: 30, height: 30, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</div>
-                          <div style={{ fontSize: 10, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.company || b.email}</div>
-                        </div>
-                      </div>
-
-                      {bucket === 'noReply' && (
-                        buyerLoading[i] ? (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
-                        ) : (
-                          <div style={{ display: 'flex', gap: 5 }}>
-                            <button onClick={() => resendTeaser(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>↩ Resend</button>
-                            <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
-                          </div>
-                        )
-                      )}
-
-                      {bucket === 'signed' && (
-                        <div style={{ display: 'flex', gap: 5 }}>
-                          <button onClick={() => openCompose('cim', i)} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>📋 Send CIM</button>
-                          <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
-                        </div>
-                      )}
-
-                      {bucket === 'redlined' && (
-                        replyingNda[i] ? (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
-                        ) : (
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button onClick={() => replyToRedline(i, 'accept')} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>Accept</button>
-                            <button onClick={() => replyToRedline(i, 'decline')} style={{ ...btnBase, background: COLORS.red, color: '#fff' }}>Decline</button>
-                          </div>
-                        )
-                      )}
-
-                      {bucket === 'declined' && (
-                        <button onClick={() => openCompose('thankyou', i)} style={{ ...btnBase, width: '100%', background: COLORS.purple, color: '#fff' }}>🙏 Send Thank You</button>
-                      )}
-
-                      {bucket === 'safebox' && (
-                        <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, width: '100%', background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
-                      )}
-                    </div>
-                  );
-                };
-                const ColHeader = ({ text, count, color, bg, action }: { text: string; count: number; color: string; bg: string; action?: React.ReactNode }) => (
-                  <div style={{ marginBottom: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: action ? 6 : 0 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color, background: bg, padding: '3px 9px', borderRadius: 20 }}>{text}</div>
-                      <div style={{ fontSize: 11, color: COLORS.muted }}>{count} buyer{count !== 1 ? 's' : ''}</div>
-                    </div>
-                    {action && <div>{action}</div>}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: 14, alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+                {/* Not Replied */}
+                <div style={{ minWidth: 0 }}>
+                  <ColHeader text="Not Replied" count={noReplyBuyers.length} color="#92400e" bg="#fef3c7"
+                    action={noReplyBuyers.length > 0 ? (
+                      <button onClick={resendTeaserAll} disabled={resendingAll} style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>{resendingAll ? 'Sending…' : `↩ Resend All (${noReplyBuyers.length})`}</button>
+                    ) : undefined}
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {noReplyBuyers.length === 0
+                      ? <NdaEmpty msg="All buyers have replied." />
+                      : noReplyBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fffbeb" border="#fcd34d" avatarBg="#92400e" bucket="noReply" />)
+                    }
                   </div>
-                );
-                const Empty = ({ msg }: { msg: string }) => (
-                  <div style={{ fontSize: 12, color: COLORS.muted, padding: '12px 14px', background: '#f8fafc', borderRadius: 12, border: `1px solid ${COLORS.border}` }}>{msg}</div>
-                );
-                return (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: 14, alignItems: 'flex-start', marginBottom: '1.25rem' }}>
-                    {/* Not Replied */}
-                    <div style={{ minWidth: 0 }}>
-                      <ColHeader text="Not Replied" count={noResponse.length} color="#92400e" bg="#fef3c7"
-                        action={noResponse.length > 0 ? (
-                          <button onClick={resendTeaserAll} disabled={resendingAll} style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>{resendingAll ? 'Sending…' : `↩ Resend All (${noResponse.length})`}</button>
-                        ) : undefined}
-                      />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {noResponse.length === 0
-                          ? <Empty msg="All buyers have replied." />
-                          : noResponse.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fffbeb" border="#fcd34d" avatarBg="#92400e" bucket="noReply" />)
-                        }
-                      </div>
-                    </div>
-                    {/* NDA Signed */}
-                    <div style={{ minWidth: 0 }}>
-                      <ColHeader text="NDA Signed" count={signed.length} color="#065f46" bg="#d1fae5" />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {signed.length === 0
-                          ? <Empty msg="No signed NDAs yet." />
-                          : signed.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#f0fdf4" border="#86efac" avatarBg="#065f46" bucket="signed" />)
-                        }
-                      </div>
-                    </div>
-                    {/* Redlined */}
-                    <div style={{ minWidth: 0 }}>
-                      <ColHeader text="Redlined" count={redlined.length} color="#1e40af" bg="#dbeafe" />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {redlined.length === 0
-                          ? <Empty msg="No redlines received yet." />
-                          : redlined.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#eff6ff" border="#bfdbfe" avatarBg="#1e40af" bucket="redlined" />)
-                        }
-                      </div>
-                    </div>
-                    {/* Declined */}
-                    <div style={{ minWidth: 0 }}>
-                      <ColHeader text="Declined" count={declined.length} color="#991b1b" bg="#fef2f2" />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {declined.length === 0
-                          ? <Empty msg="No declines yet." />
-                          : declined.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff5f5" border="#fecaca" avatarBg="#991b1b" bucket="declined" />)
-                        }
-                      </div>
-                    </div>
-                    {/* Safebox — replied but classifier couldn't categorise */}
-                    <div style={{ minWidth: 0 }}>
-                      <ColHeader text="⚠ Safebox" count={safebox.length} color="#c2410c" bg="#fff7ed" />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {safebox.length === 0
-                          ? <Empty msg="No unclassified replies." />
-                          : safebox.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff7ed" border="#fed7aa" avatarBg="#c2410c" bucket="safebox" />)
-                        }
-                      </div>
-                    </div>
+                </div>
+                {/* NDA Signed */}
+                <div style={{ minWidth: 0 }}>
+                  <ColHeader text="NDA Signed" count={signedBuyers.length} color="#065f46" bg="#d1fae5" />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {signedBuyers.length === 0
+                      ? <NdaEmpty msg="No signed NDAs yet." />
+                      : signedBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#f0fdf4" border="#86efac" avatarBg="#065f46" bucket="signed" />)
+                    }
                   </div>
-                );
-              })()}
+                </div>
+                {/* Redlined */}
+                <div style={{ minWidth: 0 }}>
+                  <ColHeader text="Redlined" count={redlinedBuyers.length} color="#1e40af" bg="#dbeafe" />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {redlinedBuyers.length === 0
+                      ? <NdaEmpty msg="No redlines received yet." />
+                      : redlinedBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#eff6ff" border="#bfdbfe" avatarBg="#1e40af" bucket="redlined" />)
+                    }
+                  </div>
+                </div>
+                {/* Declined */}
+                <div style={{ minWidth: 0 }}>
+                  <ColHeader text="Declined" count={declinedBuyers.length} color="#991b1b" bg="#fef2f2" />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {declinedBuyers.length === 0
+                      ? <NdaEmpty msg="No declines yet." />
+                      : declinedBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff5f5" border="#fecaca" avatarBg="#991b1b" bucket="declined" />)
+                    }
+                  </div>
+                </div>
+                {/* Safebox — replied but classifier couldn't categorise */}
+                <div style={{ minWidth: 0 }}>
+                  <ColHeader text="⚠ Safebox" count={safeboxBuyers.length} color="#c2410c" bg="#fff7ed" />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {safeboxBuyers.length === 0
+                      ? <NdaEmpty msg="No unclassified replies." />
+                      : safeboxBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff7ed" border="#fed7aa" avatarBg="#c2410c" bucket="safebox" />)
+                    }
+                  </div>
+                </div>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <button onClick={() => setStep(2)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
                 <button onClick={() => setStep(4)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
@@ -1463,14 +1425,15 @@ export default function Home() {
               </div>
 
               {/* Stats — mirrors NDA tracking buckets */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 10, marginBottom: '1.25rem' }}>
                 {[
-                  { label: 'Total Buyers',   value: buyers.length,           bg: '#f8fafc', color: COLORS.navy },
-                  { label: 'NDA Signed',     value: signedBuyers.length,     bg: '#d1fae5', color: '#065f46' },
-                  { label: 'Redlined',       value: redlinedBuyers.length,   bg: '#dbeafe', color: '#1e40af' },
-                  { label: 'Declined',       value: declinedBuyers.length,   bg: '#fef2f2', color: '#991b1b' },
-                  { label: 'Awaiting Reply', value: noReplyBuyers.length,    bg: '#fef3c7', color: '#92400e' },
-                  { label: '⚠ Safebox',      value: safeboxBuyers.length,    bg: '#fff7ed', color: '#c2410c' },
+                  { label: 'Total Buyers',   value: buyers.length,                                       bg: '#f8fafc', color: COLORS.navy },
+                  { label: 'CIM Delivered',  value: buyers.filter(b => b.cimStatus === 'sent').length,   bg: '#ede9fe', color: '#5b21b6' },
+                  { label: 'NDA Signed',     value: signedBuyers.length,                                 bg: '#d1fae5', color: '#065f46' },
+                  { label: 'Redlined',       value: redlinedBuyers.length,                               bg: '#dbeafe', color: '#1e40af' },
+                  { label: 'Declined',       value: declinedBuyers.length,                               bg: '#fef2f2', color: '#991b1b' },
+                  { label: 'Awaiting Reply', value: noReplyBuyers.length,                                bg: '#fef3c7', color: '#92400e' },
+                  { label: '⚠ Safebox',      value: safeboxBuyers.length,                                bg: '#fff7ed', color: '#c2410c' },
                 ].map(s => (
                   <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
                     <div style={{ fontSize: 10, color: s.color, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 700 }}>{s.label}</div>
@@ -1485,12 +1448,13 @@ export default function Home() {
                 {buyers.length === 0 && <div style={{ fontSize: 12, color: COLORS.muted, padding: '12px 14px' }}>No buyers added yet.</div>}
                 {buyers.map((b, i) => {
                   const { icon, label, labelColor, labelBg } =
-                    b.replyType === 'signed'              ? { icon: '✅', label: 'NDA Signed',     labelColor: '#065f46', labelBg: '#d1fae5' } :
-                    b.replyType === 'redlined'            ? { icon: '✏️', label: 'Redlined',        labelColor: '#1e40af', labelBg: '#dbeafe' } :
-                    b.replyType === 'declined'            ? { icon: '❌', label: 'Declined',         labelColor: '#991b1b', labelBg: '#fef2f2' } :
-                    (b.lastReplyAt && !b.replyType)       ? { icon: '⚠️', label: 'Safebox',          labelColor: '#c2410c', labelBg: '#fff7ed' } :
-                    b.teaserStatus === 'sent'             ? { icon: '📧', label: 'Awaiting Reply',  labelColor: '#92400e', labelBg: '#fef3c7' } :
-                                                            { icon: '⏳', label: 'Pending',          labelColor: COLORS.muted, labelBg: '#f1f5f9' };
+                    b.cimStatus === 'sent'                ? { icon: '📋', label: 'CIM Delivered',   labelColor: '#5b21b6', labelBg: '#ede9fe' } :
+                    b.replyType === 'signed'              ? { icon: '✅', label: 'NDA Signed',       labelColor: '#065f46', labelBg: '#d1fae5' } :
+                    b.replyType === 'redlined'            ? { icon: '✏️', label: 'Redlined',          labelColor: '#1e40af', labelBg: '#dbeafe' } :
+                    b.replyType === 'declined'            ? { icon: '❌', label: 'Declined',           labelColor: '#991b1b', labelBg: '#fef2f2' } :
+                    (b.lastReplyAt && !b.replyType)       ? { icon: '⚠️', label: 'Safebox',            labelColor: '#c2410c', labelBg: '#fff7ed' } :
+                    b.teaserStatus === 'sent'             ? { icon: '📧', label: 'Awaiting Reply',    labelColor: '#92400e', labelBg: '#fef3c7' } :
+                                                            { icon: '⏳', label: 'Pending',            labelColor: COLORS.muted, labelBg: '#f1f5f9' };
                   return (
                     <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: i < buyers.length - 1 ? `1px solid ${COLORS.border}` : 'none', background: COLORS.white }}>
                       <div style={{ width: 32, height: 32, borderRadius: 8, background: labelBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>{icon}</div>

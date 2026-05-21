@@ -9,7 +9,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(id);
     if (!deal) return NextResponse.json({ error: 'Deal not found' }, { status: 404 });
 
-    const buyers = db.prepare('SELECT * FROM buyers WHERE deal_id = ?').all(id);
+    const buyers = db.prepare(`
+      SELECT b.*,
+        (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject
+      FROM buyers b WHERE b.deal_id = ?
+    `).all(id);
     const log = db.prepare('SELECT * FROM activity_log WHERE deal_id = ? ORDER BY created_at DESC').all(id);
 
     return NextResponse.json({ deal: { ...deal, buyers }, log });
@@ -30,7 +34,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, id);
 
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(id);
-    const buyers = db.prepare('SELECT * FROM buyers WHERE deal_id = ?').all(id);
+    const buyers = db.prepare(`
+      SELECT b.*,
+        (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject
+      FROM buyers b WHERE b.deal_id = ?
+    `).all(id);
 
     return NextResponse.json({ deal: { ...(deal as object), buyers } });
   } catch (error) {

@@ -126,26 +126,32 @@ export async function GET(req: NextRequest) {
     const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
     const updateReplyStamp = db.prepare("UPDATE buyers SET last_reply_at = ? WHERE id = ? AND (last_reply_at = '' OR last_reply_at < ?)");
     // signed and redlined are peers — both rank 2, bidirectional transitions allowed.
-    // declined is the floor — signed/redlined never downgrade to declined.
-    const REPLY_RANK: Record<string, number> = { signed: 2, redlined: 2, declined: 1 };
+    // declined can override redlined (buyer rejected after failed negotiation) but not signed.
+    const REPLY_RANK: Record<string, number> = { signed: 3, redlined: 2, declined: 2 };
     const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
     const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");
 
-    let totalSynced = 0;
-    let totalUpdated = 0;
+    // Process all buyers in parallel — each buyer's Zoho fetches are independent.
+    // SQLite ops are synchronous (better-sqlite3) so they serialize on the JS thread
+    // naturally between awaits; no transaction interleaving is possible.
+    const buyerResults = await Promise.all(buyers.map(async (buyer) => {
+      let synced = 0;
+      let updated = 0;
 
-    for (const buyer of buyers) {
       let emails: ZohoEmail[];
       try {
         emails = await fetchContactEmails(buyer.zoho_record_id, buyer.zoho_module || 'Contacts', accessToken);
       } catch (err) {
         console.error(`[EmailSync] Failed to fetch emails for contact ${buyer.zoho_record_id}:`, err);
-        continue;
+        return { synced: 0, updated: 0 };
       }
 
       const inbound = emails.filter(e => e.sent === false);
-      const matching = inbound.filter(e => subjectMatchesDeal(e.subject ?? '', deal.name));
-      totalSynced += matching.length;
+      // Sort oldest-first so newer emails always overwrite older ones in the reply_type update logic.
+      const matching = inbound
+        .filter(e => subjectMatchesDeal(e.subject ?? '', deal.name))
+        .sort((a, b) => (a.time ?? '').localeCompare(b.time ?? ''));
+      synced += matching.length;
 
       for (const email of matching) {
         if (!email.message_id) continue;
@@ -160,9 +166,22 @@ export async function GET(req: NextRequest) {
         const receivedAt = email.time ?? '';
 
         if (seen) {
-          // Only correct has_attachment if it was wrongly stored as 0.
           if (seen.has_attachment === 0 && hasAttachment) {
             fixAttachment.run(email.message_id);
+          }
+          // Heal reply_type if a previously-synced event outranks the current buyer value.
+          const seenReplyType =
+            seen.classified_status === 'nda_signed' ? 'signed' :
+            seen.classified_status === 'redlined'   ? 'redlined' :
+            seen.classified_status === 'declined'   ? 'declined' : null;
+          if (seenReplyType) {
+            const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
+            const seenRank = REPLY_RANK[seenReplyType] ?? 0;
+            const shouldHeal = seenRank > currentRank || (seenRank === currentRank && seenReplyType !== buyer.reply_type && seenRank > 0);
+            if (shouldHeal) {
+              setReplyType.run(seenReplyType, buyer.id);
+              buyer.reply_type = seenReplyType;
+            }
           }
           continue;
         }
@@ -174,13 +193,13 @@ export async function GET(req: NextRequest) {
         // nda_signed keywords without an attachment → route to safebox for manual review
         const status = (rawStatus === 'nda_signed' && !hasAttachment) ? 'replied' : rawStatus;
 
-        // attachment is the tiebreaker when the classifier has no keyword signal
+        // Only promote reply_type when the classifier is confident (hit MIN_SCORE).
+        // Sub-threshold emails (replied / no_response) stay in the safebox for manual review.
         const classifiedReplyType =
-          status === 'nda_signed'  ? 'signed' :
-          status === 'redlined'    ? 'redlined' :
-          status === 'declined'    ? 'declined' :
-          status === 'no_response' ? null :
-          hasAttachment            ? 'signed' : 'declined';
+          status === 'nda_signed' ? 'signed' :
+          status === 'redlined'   ? 'redlined' :
+          status === 'declined'   ? 'declined' :
+          null;
 
         const syncTx = db.transaction(() => {
           insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0);
@@ -204,9 +223,9 @@ export async function GET(req: NextRequest) {
           if (newStatus !== buyer.nda_status && STATUS_RANK[newStatus] > STATUS_RANK['replied']) {
             updateNdaStatus.run(newStatus, buyer.id);
             buyer.nda_status = newStatus;
-            totalUpdated++;
+            updated++;
           } else if (!buyer.last_reply_at || buyer.last_reply_at < receivedAt) {
-            if (!buyer.last_reply_at) totalUpdated++;
+            if (!buyer.last_reply_at) updated++;
             buyer.last_reply_at = receivedAt;
           }
         });
@@ -215,7 +234,11 @@ export async function GET(req: NextRequest) {
       }
 
       updateSyncStamp.run(buyer.id);
-    }
+      return { synced, updated };
+    }));
+
+    const totalSynced = buyerResults.reduce((s, r) => s + r.synced, 0);
+    const totalUpdated = buyerResults.reduce((s, r) => s + r.updated, 0);
 
     return NextResponse.json({ synced: totalSynced, updated: totalUpdated, dealId });
 

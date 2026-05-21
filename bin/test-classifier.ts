@@ -218,6 +218,14 @@ const NDA_SIGNED_REAL_WORLD: TestCase[] = [
     body: 'Please find the signed copy attached. We look forward to the next steps.',
     expected: 'nda_signed',
   },
+  {
+    // "redline" in the opening paragraph overrides the eventual signed agreement —
+    // regex can't detect negation/past-tense context. Known limitation; extremely unlikely in practice.
+    label: 'KNOWN LIMITATION: mentions redline in past tense but ultimately signs — redlined wins',
+    subject: 'Re: NDA',
+    body: 'We initially thought we might need to redline the draft and request several changes to the confidentiality terms. Our compliance team even briefly considered whether we should just pass on the opportunity entirely to avoid the back-and-forth.\n\nHowever, after reviewing the standard clauses again, we decided those changes are not necessary and we certainly do not want to decline or pass on evaluating this deal.\n\nI have attached the fully signed agreement as is. Please grant us access to the data room.',
+    expected: 'redlined',
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -252,6 +260,12 @@ const NDA_SIGNED_FALSE_POSITIVES: TestCase[] = [
     label: 'enclosed in unrelated context',
     subject: 'Re: Invoice',
     body: 'Please find enclosed the invoice for last month. Let me know if you have questions.',
+    expected: 'replied',
+  },
+  {
+    label: 'please find the attached teaser — NOT a signed NDA',
+    subject: 'Confidential — Acquisition Opportunity: Project Atlas',
+    body: 'Please find the attached Teaser for your review. Should you wish to learn more, please reply indicating your interest and we will follow up with a Non-Disclosure Agreement.',
     expected: 'replied',
   },
 ];
@@ -410,6 +424,7 @@ const MIXED_SIGNALS: TestCase[] = [
     body: 'Please find the executed NDA attached with our markup on the non-compete clause.',
     expected: 'redlined',
   },
+  
 ];
 
 // ---------------------------------------------------------------------------

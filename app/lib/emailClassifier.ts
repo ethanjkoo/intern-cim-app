@@ -14,6 +14,12 @@ type ScoringRule = [RegExp, number];
 // when they appear in innocent context such as "passing to legal" or "any changes?".
 const MIN_SCORE = 5;
 
+// Hard-signal patterns bypass MIN_SCORE entirely — a single match guarantees that
+// classification regardless of what else is in the email or how nda_signed scores.
+const HARD_SIGNALS: [RegExp, EmailStatus][] = [
+  [/\bred[\s-]?line(?:s|d|ing)?\b/i, 'redlined'],
+];
+
 const NDA_SIGNED_RULES: ScoringRule[] = [
   // Strongest signals — unambiguous completion language
   [/\battached\s+is\s+the\s+(?:signed\s+)?nda\b/i, 10],
@@ -24,7 +30,7 @@ const NDA_SIGNED_RULES: ScoringRule[] = [
 
   // Strong signals
   [/\bsigned\s+(?:and\s+(?:returned|attached)|the\s+nda|nda|NDA|agreement|below|copy)\b/i, 8],
-  [/\bplease\s+find\s+(?:the\s+)?(?:signed|executed|attached)\b/i, 7],
+  [/\bplease\s+find\s+(?:the\s+)?(?:signed|executed)\b/i, 7],
   [/\bwe\s+(?:have\s+)?signed\b/i, 7],
   [/\bsignature\s+(?:page|block|attached)\b/i, 6],
 
@@ -37,9 +43,9 @@ const NDA_SIGNED_RULES: ScoringRule[] = [
 
 const REDLINED_RULES: ScoringRule[] = [
   // Strongest signals — explicit redlining terminology
-  [/\bredlines?\b/i, 10],
-  [/\bredline?\b/i, 15],
-  [/\bred[\s-]?lines?\b/i, 10],
+  // One combined pattern covers all inflected forms — avoids triple-counting.
+  // (Also registered as a HARD_SIGNAL — any match guarantees 'redlined'.)
+  [HARD_SIGNALS[0][0], 12],
   [/\btracked?\s+changes?\b/i, 9],
   [/\bstrike[\s-]?(?:through|out)s?\b/i, 9],
   [/\bour\s+(?:comments|edits|revisions|markup|changes)\b/i, 8],
@@ -106,7 +112,7 @@ const DECLINED_RULES: ScoringRule[] = [
 // "On <date>... wrote:" (Gmail) or "-----Original Message-----" (Outlook).
 function stripQuotedReplies(text: string): string {
   // Gmail / Apple Mail: "On Mon, Jan 1 ... wrote:" and everything after
-  const gmailIdx = text.search(/\bOn\s+.{5,80}\bwrote:\s*$/im);
+  const gmailIdx = text.search(/\bOn\s+.{5,150}\bwrote:\s*$/im);
   if (gmailIdx !== -1) text = text.slice(0, gmailIdx);
 
   // Outlook: separator line of 5+ dashes or underscores (with optional label)
@@ -126,63 +132,116 @@ function stripQuotedReplies(text: string): string {
   return text;
 }
 
-function stripHtml(text: string): string {
-  // Replace tags with a space so adjacent words don't merge ("bold>executed" → "bold executed")
-  return text.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+// Removes HTML tags while preserving line structure so stripQuotedReplies can
+// still detect "On … wrote:" headers. Gmail wraps email addresses in <a> tags
+// inside those headers, which would make the line too long for the regex if we
+// left the tags in place. Block-level closing tags become newlines; all other
+// tags are removed. Common HTML entities are decoded before tag removal so
+// &lt; / &gt; don't bloat the "On … wrote:" line length.
+function stripTagsPreserveLines(text: string): string {
+  return text
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/&quot;/gi, '"').replace(/&#39;/g, "'")
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:div|p|li|blockquote|tr|td|th|h[1-6]|section|article)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ');
 }
 
 function cleanInput(subject: string, body: string): string {
-  // stripQuotedReplies must run before stripHtml — stripHtml collapses newlines,
-  // which destroys the line structure needed to detect "On … wrote:" headers.
-  const stripped = stripQuotedReplies(`${subject}\n${body}`);
-  return stripHtml(stripped).toLowerCase().trim();
+  // Pre-strip HTML tags while keeping newlines so stripQuotedReplies can match
+  // the "On … wrote:" header even when Gmail wraps the address in an <a> tag.
+  const detagged = stripTagsPreserveLines(`${subject}\n${body}`);
+  const stripped = stripQuotedReplies(detagged);
+  return stripped.replace(/\s+/g, ' ').toLowerCase().trim();
 }
 
 // ---------------------------------------------------------------------------
-// Scoring engine
+// Core classifier — returns full debug details; public exports are thin wrappers
 // ---------------------------------------------------------------------------
 
-function score(text: string, rules: ScoringRule[]): number {
-  return rules.reduce((total, [pattern, weight]) => {
-    return total + (pattern.test(text) ? weight : 0);
-  }, 0);
-}
-
-// ---------------------------------------------------------------------------
-// Main export
-// ---------------------------------------------------------------------------
-
-export function classifyEmail(subject: string, body: string): EmailStatus {
-  const combined = (subject + body).trim();
-  if (!combined) return 'no_response';
-
-  const text = cleanInput(subject, body);
-
-  const scores: Record<Exclude<EmailStatus, 'replied' | 'no_response'>, number> = {
-    nda_signed: score(text, NDA_SIGNED_RULES),
-    redlined:   score(text, REDLINED_RULES),
-    declined:   score(text, DECLINED_RULES),
+export interface ClassifyDebugResult {
+  cleanedText: string;
+  scores: { nda_signed: number; redlined: number; declined: number };
+  result: EmailStatus;
+  firingRules: {
+    nda_signed: Array<{ pattern: string; weight: number }>;
+    redlined:   Array<{ pattern: string; weight: number }>;
+    declined:   Array<{ pattern: string; weight: number }>;
   };
+}
+
+const RULE_SETS = {
+  nda_signed: NDA_SIGNED_RULES,
+  redlined:   REDLINED_RULES,
+  declined:   DECLINED_RULES,
+} as const;
+
+const EMPTY_RESULT: ClassifyDebugResult = {
+  cleanedText: '',
+  scores: { nda_signed: 0, redlined: 0, declined: 0 },
+  result: 'no_response',
+  firingRules: { nda_signed: [], redlined: [], declined: [] },
+};
+
+function classifyCore(subject: string, body: string): ClassifyDebugResult | null {
+  if (!(subject + body).trim()) return null;
+
+  const cleanedText = cleanInput(subject, body);
+  const scores   = { nda_signed: 0, redlined: 0, declined: 0 };
+  const firingRules = {
+    nda_signed: [] as Array<{ pattern: string; weight: number }>,
+    redlined:   [] as Array<{ pattern: string; weight: number }>,
+    declined:   [] as Array<{ pattern: string; weight: number }>,
+  };
+
+  for (const [cat, rules] of Object.entries(RULE_SETS) as [keyof typeof RULE_SETS, ScoringRule[]][]) {
+    for (const [pattern, weight] of rules) {
+      if (pattern.test(cleanedText)) {
+        scores[cat] += weight;
+        firingRules[cat].push({ pattern: pattern.toString(), weight });
+      }
+    }
+  }
 
   const best = (Object.entries(scores) as [keyof typeof scores, number][])
     .reduce((a, b) => (b[1] > a[1] ? b : a));
 
-  // Score below minimum threshold — single weak-signal words don't classify alone.
-  if (best[1] < MIN_SCORE) return 'replied';
+  // Hard-signal check — any match short-circuits scoring entirely.
+  const hardSignal = HARD_SIGNALS.find(([pattern]) => pattern.test(cleanedText));
 
-  // Redlined overrides nda_signed when both clear the threshold — an NDA with
-  // redlines is still in negotiation regardless of "executed/signed" language.
-  if (scores.redlined >= MIN_SCORE && scores.nda_signed >= MIN_SCORE) return 'redlined';
+  let result: EmailStatus;
+  if (hardSignal) {
+    result = hardSignal[1];
+  } else if (best[1] < MIN_SCORE) {
+    result = 'replied';
+  } else if (scores.redlined >= MIN_SCORE && scores.nda_signed >= MIN_SCORE) {
+    // When both fire without a hard signal, trust the higher score.
+    result = scores.redlined >= scores.nda_signed ? 'redlined' : 'nda_signed';
+  } else {
+    result = best[0];
+  }
 
-  return best[0];
+  return { cleanedText, scores, result, firingRules };
+}
+
+export function classifyEmail(subject: string, body: string): EmailStatus {
+  return classifyCore(subject, body)?.result ?? 'no_response';
+}
+
+export function classifyEmailDebug(subject: string, body: string): ClassifyDebugResult {
+  return classifyCore(subject, body) ?? EMPTY_RESULT;
 }
 
 // ---------------------------------------------------------------------------
-// Deal name matching helper (retained from previous version)
+// Deal name matching helper
 // ---------------------------------------------------------------------------
 
 export function subjectMatchesDeal(subject: string, dealName: string): boolean {
-  return subject.toLowerCase().includes(dealName.toLowerCase());
+  // Require the deal name to be followed by a non-word character or end of string
+  // so "More Testing" doesn't match "More Testing For Other Stuff".
+  const escaped = dealName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(escaped + '(?![\\w])', 'i').test(subject);
 }
 
 export type { ScoringRule };

@@ -88,11 +88,18 @@ export async function POST(req: NextRequest) {
 
     incrementQuota(db, quota.today);
 
-    db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)').run(
-      dealId, buyerId,
-      decision === 'accept' ? 'nda_redline_accepted' : 'nda_redline_declined',
-      buyer.email,
-    );
+    db.transaction(() => {
+      // Accepting redlines means the NDA is now agreed — advance status to nda_signed.
+      // Declining redlines keeps the buyer at redlined (they need to re-submit or decline).
+      if (decision === 'accept') {
+        db.prepare("UPDATE buyers SET nda_status = 'nda_signed' WHERE id = ?").run(buyerId);
+      }
+      db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)').run(
+        dealId, buyerId,
+        decision === 'accept' ? 'nda_redline_accepted' : 'nda_redline_declined',
+        buyer.email,
+      );
+    })();
 
     console.log(`[Reply] NDA redlines ${decision}ed for ${buyer.name} <${buyer.email}>`);
     return NextResponse.json({ success: true });

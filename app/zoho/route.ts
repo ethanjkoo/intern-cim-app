@@ -46,9 +46,10 @@ async function sendZohoMail(params: {
   subject: string;
   body: string;
   fileIds?: string[];
+  inReplyToMessageId?: string;
   accessToken: string;
 }): Promise<void> {
-  const { module, recordId, toEmail, toName, subject, body, fileIds, accessToken } = params;
+  const { module, recordId, toEmail, toName, subject, body, fileIds, inReplyToMessageId, accessToken } = params;
 
   const mailData: Record<string, unknown> = {
     from: { user_name: ZOHO_FROM_NAME, email: ZOHO_FROM_EMAIL },
@@ -60,6 +61,10 @@ async function sendZohoMail(params: {
 
   if (fileIds && fileIds.length > 0) {
     mailData.attachments = fileIds.map(id => ({ id }));
+  }
+
+  if (inReplyToMessageId) {
+    mailData.in_reply_to = { message_id: inReplyToMessageId };
   }
 
   const res = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${recordId}/actions/send_mail`, {
@@ -111,8 +116,7 @@ export async function GET() {
           client_secret: process.env.ZOHO_CLIENT_SECRET!,
         }),
       });
-      const text = await introspectRes.text();
-      const introspect = JSON.parse(text);
+      const introspect = await introspectRes.json();
       scopes = introspect.scope ?? introspect.scopes ?? null;
     } catch {
       scopes = null;
@@ -141,7 +145,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { emailType, buyer, dealId, dealName, subject, emailBody, filesBase64, fileNames, zohoRecordId, zohoModule } = body;
+    const { emailType, buyer, dealId, dealName, subject, emailBody, filesBase64, fileNames, zohoRecordId, zohoModule, fresh } = body;
 
     if (!emailType || !buyer?.email || !subject || !emailBody) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
@@ -159,6 +163,13 @@ export async function POST(req: NextRequest) {
     if (quota.exceeded) {
       return NextResponse.json({ error: 'Daily email quota of 100 reached — try again tomorrow' }, { status: 429 });
     }
+
+    // fresh=true → new inbox thread (resend). Otherwise thread into the latest inbound reply.
+    const latestInbound = fresh ? undefined : db.prepare(`
+      SELECT zoho_message_id FROM email_events
+      WHERE deal_id = ? AND buyer_id = ? AND direction = 'in'
+      ORDER BY received_at DESC LIMIT 1
+    `).get(dealId, buyer?.id) as { zoho_message_id: string } | undefined;
 
     const accessToken = await getZohoAccessToken();
 
@@ -183,6 +194,7 @@ export async function POST(req: NextRequest) {
       subject,
       body: emailBody,
       fileIds,
+      inReplyToMessageId: latestInbound?.zoho_message_id,
       accessToken,
     });
 

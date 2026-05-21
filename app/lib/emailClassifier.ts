@@ -234,6 +234,47 @@ export function classifyEmailDebug(subject: string, body: string): ClassifyDebug
 }
 
 // ---------------------------------------------------------------------------
+// Auto-reply / out-of-office detection
+// ---------------------------------------------------------------------------
+
+// Subject-line patterns are the most reliable signal — OOO senders always
+// modify the subject. Body patterns catch after-hours responders that use
+// a generic subject like "Re: Project Name".
+const AUTO_REPLY_SUBJECT_PATTERNS: RegExp[] = [
+  /\bout\s+of\s+(?:the\s+)?office\b/i,
+  /\bOOO\b/,
+  /^auto(?:matic)?\s*(?:reply|response)?:/i,
+  /^autoreply:/i,
+  /\bauto-reply\b/i,
+  /\bauto\s+reply\b/i,
+  /\b(?:on\s+)?(?:vacation|holiday|leave|sabbatical)\b/i,
+  /\baway\s+(?:from\s+(?:the\s+)?office|message)\b/i,
+  /^\[?away\]?:/i,
+  /\babsence\s+notice\b/i,
+];
+
+const AUTO_REPLY_BODY_PATTERNS: RegExp[] = [
+  /\bthis\s+is\s+an?\s+auto(?:matic(?:ally\s+generated)?|mated)?\s+(?:reply|response|message|notification)\b/i,
+  /\bauto(?:matic(?:ally\s+generated)?|mated)\s+(?:reply|response|message|notification)\b/i,
+  /\bdo\s+not\s+reply\s+to\s+this\s+(?:email|message)\b/i,
+  /\bplease\s+do\s+not\s+reply\b/i,
+  /\bi\s+(?:am|will\s+be)\s+out\s+of\s+(?:the\s+)?office\b/i,
+  /\bi'?m\s+(?:currently\s+)?out\s+of\s+(?:the\s+)?office\b/i,
+  /\boutside\s+(?:of\s+)?(?:(?:normal|regular|standard|business|office|working|work)\s+)?hours\b/i,
+  /\bnot\s+(?:in\s+the\s+)?(?:office|available)\s+(?:right\s+now|at\s+this\s+time|currently)\b/i,
+  /\bwill\s+(?:return|be\s+back)\s+(?:on|to\s+the\s+office)\b/i,
+  /\bon\s+(?:vacation|holiday|leave|sabbatical)\s+(?:until|from)\b/i,
+  /\b(?:currently\s+)?(?:unavailable|away)\s+(?:from|until|and\s+will)\b/i,
+  /\bif\s+(?:this\s+is\s+)?urgent[,.]?\s+please\s+contact\b/i,
+];
+
+export function isAutoReply(subject: string, body: string): boolean {
+  if (AUTO_REPLY_SUBJECT_PATTERNS.some(p => p.test(subject))) return true;
+  const cleanBody = stripTagsPreserveLines(body);
+  return AUTO_REPLY_BODY_PATTERNS.some(p => p.test(cleanBody));
+}
+
+// ---------------------------------------------------------------------------
 // Deal name matching helper
 // ---------------------------------------------------------------------------
 

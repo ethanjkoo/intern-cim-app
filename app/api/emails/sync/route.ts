@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
 import { getZohoAccessToken } from '../../../lib/zoho';
-import { classifyEmail, subjectMatchesDeal } from '../../../lib/emailClassifier';
+import { classifyEmail, isAutoReply, subjectMatchesDeal } from '../../../lib/emailClassifier';
 
 interface ZohoEmail {
   message_id: string;
@@ -188,7 +188,11 @@ export async function GET(req: NextRequest) {
 
         // New email — fetch full body so the classifier can use actual content
         const body = await fetchEmailBody(buyer.zoho_record_id, buyer.zoho_module || 'Contacts', email.message_id, accessToken);
-        const rawStatus = classifyEmail(email.subject ?? '', body);
+
+        // Auto-replies (OOO, after-hours) go straight to safebox — skip the classifier
+        // so they can never be miscategorised as declined/signed/redlined.
+        const autoReply = isAutoReply(email.subject ?? '', body);
+        const rawStatus = autoReply ? 'replied' : classifyEmail(email.subject ?? '', body);
 
         // nda_signed keywords without an attachment → route to safebox for manual review
         const status = (rawStatus === 'nda_signed' && !hasAttachment) ? 'replied' : rawStatus;

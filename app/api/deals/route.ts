@@ -11,9 +11,15 @@ export async function GET() {
       FROM buyers b
     `).all() as Record<string, unknown>[];
 
+    const buyersByDeal = new Map<unknown, Record<string, unknown>[]>();
+    for (const b of buyers) {
+      const list = buyersByDeal.get(b.deal_id);
+      if (list) list.push(b); else buyersByDeal.set(b.deal_id, [b]);
+    }
+
     const dealsWithBuyers = deals.map(deal => ({
       ...deal,
-      buyers: buyers.filter(b => b.deal_id === deal.id),
+      buyers: buyersByDeal.get(deal.id) ?? [],
     }));
 
     return NextResponse.json({ deals: dealsWithBuyers });
@@ -25,12 +31,12 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const db = getDb();
-    const { name, teaserFile, cimFile, ndaFile } = await req.json();
+    const { name, teaserFile, cimFile, ndaFile, color, emoji, logo } = await req.json();
 
     const result = db.prepare(`
-      INSERT INTO deals (name, teaser_file, cim_file, nda_file)
-      VALUES (?, ?, ?, ?)
-    `).run(name, teaserFile || '', cimFile || '', ndaFile || '');
+      INSERT INTO deals (name, teaser_file, cim_file, nda_file, color, emoji, logo)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(name, teaserFile || '', cimFile || '', ndaFile || '', color || '', emoji || '', logo || '');
 
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(result.lastInsertRowid);
     return NextResponse.json({ deal });

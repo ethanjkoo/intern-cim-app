@@ -39,6 +39,7 @@ interface BuyerRow {
   nda_status: string;
   last_reply_at: string;
   reply_type: string;
+  pinned: number;
 }
 
 async function fetchEmailBody(contactId: string, module: string, messageId: string, accessToken: string): Promise<string> {
@@ -169,18 +170,22 @@ export async function GET(req: NextRequest) {
           if (seen.has_attachment === 0 && hasAttachment) {
             fixAttachment.run(email.message_id);
           }
-          // Heal reply_type if a previously-synced event outranks the current buyer value.
-          const seenReplyType =
-            seen.classified_status === 'nda_signed' ? 'signed' :
-            seen.classified_status === 'redlined'   ? 'redlined' :
-            seen.classified_status === 'declined'   ? 'declined' : null;
-          if (seenReplyType) {
-            const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
-            const seenRank = REPLY_RANK[seenReplyType] ?? 0;
-            const shouldHeal = seenRank > currentRank || (seenRank === currentRank && seenReplyType !== buyer.reply_type && seenRank > 0);
-            if (shouldHeal) {
-              setReplyType.run(seenReplyType, buyer.id);
-              buyer.reply_type = seenReplyType;
+          if (!buyer.pinned) {
+            // Restore last_reply_at if it was cleared by a manual move that got unpinned.
+            updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
+            // Heal reply_type if a previously-synced event outranks the current buyer value.
+            const seenReplyType =
+              seen.classified_status === 'nda_signed' ? 'signed' :
+              seen.classified_status === 'redlined'   ? 'redlined' :
+              seen.classified_status === 'declined'   ? 'declined' : null;
+            if (seenReplyType) {
+              const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
+              const seenRank = REPLY_RANK[seenReplyType] ?? 0;
+              const shouldHeal = seenRank > currentRank || (seenRank === currentRank && seenReplyType !== buyer.reply_type && seenRank > 0);
+              if (shouldHeal) {
+                setReplyType.run(seenReplyType, buyer.id);
+                buyer.reply_type = seenReplyType;
+              }
             }
           }
           continue;
@@ -206,7 +211,12 @@ export async function GET(req: NextRequest) {
           null;
 
         const syncTx = db.transaction(() => {
+          // Always log the email event regardless of pin state.
           insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0);
+
+          // Pinned buyers are manually classified — skip all field updates so
+          // sync can never overwrite a manual placement.
+          if (buyer.pinned) return;
 
           // Stamp last_reply_at with the most recent matching reply
           updateReplyStamp.run(receivedAt, buyer.id, receivedAt);

@@ -13,6 +13,7 @@ export function getDb(): Database.Database {
     
     db = new Database(DB_PATH);
     db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
     initializeSchema(db);
   }
   return db;
@@ -80,9 +81,21 @@ function initializeSchema(db: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
     CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip, attempted_at);
+    CREATE INDEX IF NOT EXISTS idx_buyers_deal_id ON buyers(deal_id);
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
 
+  // Safe column migrations for deals
+  try { db.exec("ALTER TABLE deals ADD COLUMN color TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE deals ADD COLUMN emoji TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE deals ADD COLUMN logo  TEXT DEFAULT ''"); } catch {}
+
   // Safe column migrations for buyers
+  try { db.exec("ALTER TABLE buyers ADD COLUMN pinned INTEGER DEFAULT 0"); } catch {}
   try { db.exec("ALTER TABLE buyers ADD COLUMN zoho_record_id TEXT DEFAULT ''"); } catch {}
   try { db.exec("ALTER TABLE buyers ADD COLUMN zoho_module TEXT DEFAULT 'Contacts'"); } catch {}
   try { db.exec("ALTER TABLE buyers ADD COLUMN last_email_sync TEXT DEFAULT ''"); } catch {}

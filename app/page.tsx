@@ -15,6 +15,7 @@ type Buyer = {
   lastReplyAt?: string;
   lastReplySubject?: string;
   replyType?: 'signed' | 'redlined' | 'declined' | '';
+  pinned?: boolean;
 };
 
 type CrmContact = { id: string; name: string; email: string; company: string; title: string; module: string };
@@ -33,6 +34,7 @@ function mapBuyer(b: Record<string, unknown>): Buyer {
     lastReplyAt: b.last_reply_at as string,
     lastReplySubject: (b.last_reply_subject as string) || undefined,
     replyType: ((b.reply_type as string) || '') as Buyer['replyType'],
+    pinned: !!(b.pinned as number),
   };
 }
 
@@ -82,15 +84,20 @@ type Deal = {
   buyers: Buyer[];
   stage: 'upload' | 'outreach' | 'nda' | 'complete';
   createdAt: string;
+  color: string;
+  emoji: string;
+  logo: string;
 };
 
 type Modal =
-  | { type: 'email_preview'; emailType: 'teaser' | 'nda' | 'cim' | 'thankyou'; buyerIndex?: number }
-  | { type: 'compose'; emailType: keyof Templates; buyerIndex: number }
+  | { type: 'email_preview'; emailType: 'teaser' | 'nda' | 'cim' | 'thankyou' | 'redline_accept' | 'redline_decline'; buyerIndex?: number }
+  | { type: 'compose'; emailType: keyof Templates; buyerIndex: number; fresh?: boolean }
   | { type: 'send_confirm'; count: number }
   | { type: 'send_success'; count: number }
   | { type: 'send_error' }
   | { type: 'email_templates' }
+  | { type: 'redline_confirm'; buyerIndex: number; decision: 'accept' | 'decline' }
+  | { type: 'resend_all_confirm' }
   | null;
 
 const COLORS = {
@@ -119,8 +126,12 @@ export default function Home() {
   const [teaserSelected, setTeaserSelected] = useState<Set<string>>(new Set());
   const [isSyncing, setIsSyncing] = useState(false);
   const [resendingAll, setResendingAll] = useState(false);
-  const [buyerLoading, setBuyerLoading] = useState<Record<number, boolean>>({});
+  const [movingBuyer, setMovingBuyer] = useState<number | null>(null);
+  const [dragOverBucket, setDragOverBucket] = useState<NdaBucket | null>(null);
+  const [draggingBuyerId, setDraggingBuyerId] = useState<number | null>(null);
+  const dragBuyerRef = useRef<{ buyerId: number; sourceBucket: NdaBucket } | null>(null);
   const [replyingNda, setReplyingNda] = useState<Record<number, boolean>>({});
+  const [redlineConfirmSending, setRedlineConfirmSending] = useState(false);
   const [composeSubject, setComposeSubject] = useState('');
   const [composeBody, setComposeBody] = useState('');
   const [composeExtraFile, setComposeExtraFile] = useState<File | null>(null);
@@ -133,13 +144,15 @@ export default function Home() {
   const [activeDeal, setActiveDeal] = useState<Deal | null>(null);
   const [step, setStep] = useState(0);
   const [dealName, setDealName] = useState('');
+  const [dealColor, setDealColor] = useState('');
+  const [dealEmoji, setDealEmoji] = useState('');
+  const [dealLogo, setDealLogo] = useState('');
   const [teaserFile, setTeaserFile] = useState<File | null>(null);
   const [cimFile, setCimFile] = useState<File | null>(null);
   const [ndaFile, setNdaFile] = useState<File | null>(null);
   const [buyers, setBuyers] = useState<Buyer[]>([]);
 
-  const company = { signature: 'Best regards,\nArdent Advisory Group' };
-  const { templates } = useTemplates();
+  const { templates, company } = useTemplates();
 
   // CRM picker state
   const [crmContacts, setCrmContacts] = useState<CrmContact[]>([]);
@@ -164,6 +177,9 @@ export default function Home() {
         stage: d.stage as Deal['stage'],
         createdAt: new Date((d.created_at as string).replace(' ', 'T'))
           .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        color: (d.color as string) || '',
+        emoji: (d.emoji as string) || '',
+        logo: (d.logo as string) || '',
         buyers: ((d.buyers as Record<string, unknown>[]) || []).map(mapBuyer),
       }));
       setDeals(mapped);
@@ -224,11 +240,13 @@ export default function Home() {
           cimFile: cimFile?.name || activeDeal.cimFile,
           ndaFile: ndaFile?.name || activeDeal.ndaFile,
           stage: currentStage,
+          color: dealColor,
+          emoji: dealEmoji,
+          logo: dealLogo,
         }),
       });
       // Save any buyers added since last save (those without an id)
-      const updatedBuyers: Buyer[] = [];
-      for (const buyer of buyers) {
+      const updatedBuyers = await Promise.all(buyers.map(async (buyer) => {
         if (!buyer.id) {
           const br = await fetch('/api/buyers', {
             method: 'POST',
@@ -236,11 +254,10 @@ export default function Home() {
             body: JSON.stringify({ dealId: activeDeal.id, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
           });
           const bd = await br.json();
-          updatedBuyers.push({ ...buyer, id: bd.buyer.id });
-        } else {
-          updatedBuyers.push(buyer);
+          return { ...buyer, id: bd.buyer.id } as Buyer;
         }
-      }
+        return buyer;
+      }));
       setBuyers(updatedBuyers);
       return { dealId: activeDeal.id, currentBuyers: updatedBuyers };
     } else {
@@ -252,25 +269,28 @@ export default function Home() {
           teaserFile: teaserFile?.name || '',
           cimFile: cimFile?.name || '',
           ndaFile: ndaFile?.name || '',
+          color: dealColor,
+          emoji: dealEmoji,
+          logo: dealLogo,
         }),
       });
       const data = await res.json();
       const newId: number = data.deal.id;
-      const savedBuyers: Buyer[] = [];
-      for (const buyer of buyers) {
+      const savedBuyers = await Promise.all(buyers.map(async (buyer) => {
         const br = await fetch('/api/buyers', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ dealId: newId, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
         });
         const bd = await br.json();
-        savedBuyers.push({ ...buyer, id: bd.buyer.id });
-      }
+        return { ...buyer, id: bd.buyer.id } as Buyer;
+      }));
       const newDeal: Deal = {
         id: newId, name: dealName || 'Untitled Deal',
         teaserFile: teaserFile?.name || '', cimFile: cimFile?.name || '', ndaFile: ndaFile?.name || '',
         stage: currentStage,
         createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        color: dealColor, emoji: dealEmoji, logo: dealLogo,
         buyers: savedBuyers,
       };
       setActiveDeal(newDeal);
@@ -286,11 +306,11 @@ export default function Home() {
   };
 
   const steps = ['Upload Docs', 'Add Buyers', 'Send Teaser', 'NDA Tracking', 'Summary'];
-  const stageConfig: Record<string, { label: string; color: string; bg: string; icon: string; pct: number }> = {
-    upload:   { label: 'Upload',      color: '#92400e', bg: '#fef3c7', icon: '📁', pct: 10 },
-    outreach: { label: 'Outreach',    color: '#1e40af', bg: '#dbeafe', icon: '📤', pct: 40 },
-    nda:      { label: 'NDA',         color: '#5b21b6', bg: '#ede9fe', icon: '🤝', pct: 70 },
-    complete: { label: 'Complete',    color: '#065f46', bg: '#d1fae5', icon: '✅', pct: 100 },
+  const stageConfig: Record<string, { label: string; color: string; bg: string; icon: string }> = {
+    upload:   { label: 'Upload',      color: '#92400e', bg: '#fef3c7', icon: '📁' },
+    outreach: { label: 'Outreach',    color: '#1e40af', bg: '#dbeafe', icon: '📤' },
+    nda:      { label: 'NDA',         color: '#5b21b6', bg: '#ede9fe', icon: '🤝' },
+    complete: { label: 'Complete',    color: '#065f46', bg: '#d1fae5', icon: '✅' },
   };
 
 
@@ -310,12 +330,14 @@ export default function Home() {
 
   const openNewDeal = () => {
     setActiveDeal(null); setStep(0); setDealName('');
+    setDealColor(''); setDealEmoji(''); setDealLogo('');
     setTeaserFile(null); setCimFile(null); setNdaFile(null); setBuyers([]);
     setView('deal');
   };
 
   const openExistingDeal = (deal: Deal) => {
     setActiveDeal(deal); setDealName(deal.name); setBuyers(deal.buyers);
+    setDealColor(deal.color || ''); setDealEmoji(deal.emoji || ''); setDealLogo(deal.logo || '');
     setTeaserFile(null); setCimFile(null); setNdaFile(null);
     const stageMap: Record<string, number> = { upload: 0, outreach: 2, nda: 3, complete: 4 };
     setStep(stageMap[deal.stage] || 0);
@@ -326,6 +348,45 @@ export default function Home() {
     await ensureSaved();
     setView('dashboard');
     await loadDeals();
+  };
+
+  const moveBuyer = async (buyerId: number, target: NdaBucket) => {
+    const buyer = buyers.find(b => b.id === buyerId);
+    if (!buyer) return;
+    const replyType =
+      target === 'signed'   ? 'signed'   :
+      target === 'redlined' ? 'redlined' :
+      target === 'declined' ? 'declined' : '';
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const body: Record<string, unknown> = { replyType, pinned: 1 };
+    if (target === 'noReply') body.lastReplyAt = '';
+    else if (target === 'safebox' && !buyer.lastReplyAt) body.lastReplyAt = now;
+    await fetch(`/api/buyers/${buyerId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    setBuyers(prev => prev.map(b => {
+      if (b.id !== buyerId) return b;
+      return {
+        ...b,
+        replyType: replyType as Buyer['replyType'],
+        lastReplyAt: target === 'noReply' ? '' : (target === 'safebox' && !b.lastReplyAt ? now : b.lastReplyAt),
+        pinned: true,
+      };
+    }));
+    setMovingBuyer(null);
+    setDraggingBuyerId(null);
+  };
+
+  const unpinBuyer = async (buyerId: number) => {
+    await fetch(`/api/buyers/${buyerId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinned: 0 }),
+    });
+    setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, pinned: false } : b));
+    setMovingBuyer(null);
   };
 
   const syncReplies = async () => {
@@ -374,19 +435,20 @@ export default function Home() {
     const { dealId, currentBuyers } = await ensureSaved();
     const targetBuyers = currentBuyers.filter(b => teaserSelected.has(b.email));
 
-    for (const buyer of targetBuyers) {
+    const sendResults = await Promise.all(targetBuyers.map(async (buyer) => {
       const { subject, body } = resolveTemplate('teaser', buyer.name);
       const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
-      if (result.success) {
-        if (buyer.id) {
-          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) });
-          await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_sent', details: buyer.email }) });
-        }
-        successCount++;
-      } else {
-        failCount++;
+      if (result.success && buyer.id) {
+        await Promise.all([
+          fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) }),
+          fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_sent', details: buyer.email }) }),
+        ]);
       }
-    }
+      return result.success;
+    }));
+
+    successCount = sendResults.filter(Boolean).length;
+    failCount = sendResults.filter(r => !r).length;
 
     setSendingTeaser(false);
     if (failCount === 0) {
@@ -398,23 +460,14 @@ export default function Home() {
     }
   };
 
-  const resendTeaser = async (i: number) => {
-    if (!teaserFile) {
-      showToast('Please re-attach the teaser file first — go back to Upload Docs.', false);
-      return;
-    }
+  const openResend = (i: number) => {
     const buyer = buyers[i];
-    const dealId = activeDeal?.id ?? 0;
-    setBuyerLoading(prev => ({ ...prev, [i]: true }));
-    const { subject, body } = resolveTemplate('teaser', buyer.name);
-    const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
-    if (result.success) {
-      if (buyer.id) await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
-      showToast(`Teaser resent to ${buyer.name}`, true);
-    } else {
-      showToast(`Failed to resend to ${buyer.name}: ${result.error}`, false);
-    }
-    setBuyerLoading(prev => ({ ...prev, [i]: false }));
+    const { subject, body } = resolveTemplate('teaser', buyer?.name);
+    setComposeSubject(`Follow-Up: ${subject}`);
+    setComposeBody(body);
+    setComposeExtraFile(null);
+    setComposeSending(false);
+    setModal({ type: 'compose', emailType: 'teaser', buyerIndex: i, fresh: true });
   };
 
   const resendTeaserAll = async () => {
@@ -426,17 +479,16 @@ export default function Home() {
     if (noReply.length === 0) return;
     setResendingAll(true);
     const dealId = activeDeal?.id ?? 0;
-    let success = 0, fail = 0;
-    for (const buyer of noReply) {
+    const resendResults = await Promise.all(noReply.map(async (buyer) => {
       const { subject, body } = resolveTemplate('teaser', buyer.name);
       const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
-      if (result.success) {
-        if (buyer.id) await fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
-        success++;
-      } else {
-        fail++;
+      if (result.success && buyer.id) {
+        fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
       }
-    }
+      return result.success;
+    }));
+    const success = resendResults.filter(Boolean).length;
+    const fail = resendResults.filter(r => !r).length;
     setResendingAll(false);
     showToast(
       fail === 0 ? `Teaser resent to ${success} buyer${success !== 1 ? 's' : ''}` : `${success} sent, ${fail} failed`,
@@ -472,7 +524,7 @@ export default function Home() {
     const replace = (s: string) => s
       .replace(/\[Deal Name\]/g, dealName || 'the deal')
       .replace(/\[Buyer Name\]/g, bName || '[Buyer Name]')
-      .replace(/\[Signature\]/g, company.signature || '');
+      .replace(/\[Signature\]/g, company.signature);
     return { subject: replace(t.subject), body: replace(t.body) };
   };
 
@@ -505,6 +557,7 @@ export default function Home() {
       emailType, buyer, dealId, dealName,
       subject: composeSubject, body: composeBody,
       files: [stdFile, composeExtraFile],
+      fresh: modal.fresh ?? false,
     });
     if (result.success) {
       if (buyer.id) {
@@ -512,14 +565,17 @@ export default function Home() {
           teaser: 'teaser_sent', cim: 'cim_sent', nda: 'nda_sent',
           thankyou: 'thankyou_sent', followup: 'followup_sent',
         };
-        await fetch('/api/activity', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ dealId, buyerId: buyer.id, action: actionMap[emailType] ?? `${emailType}_sent`, details: buyer.email }),
-        });
+        const updates: Promise<unknown>[] = [
+          fetch('/api/activity', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dealId, buyerId: buyer.id, action: actionMap[emailType] ?? `${emailType}_sent`, details: buyer.email }),
+          }),
+        ];
         if (emailType === 'cim') {
-          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cimStatus: 'sent' }) });
+          updates.push(fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cimStatus: 'sent' }) }));
           setBuyers(prev => prev.map((b, idx) => idx === buyerIndex ? { ...b, cimStatus: 'sent' as const } : b));
         }
+        await Promise.all(updates);
       }
       setModal(null);
       showToast(`Email sent to ${buyer.name}`, true);
@@ -545,58 +601,116 @@ export default function Home() {
 
   type NdaBucket = 'noReply' | 'signed' | 'redlined' | 'declined' | 'safebox';
 
+  const MOVE_OPTS: Record<NdaBucket, { label: string; color: string; bg: string }> = {
+    signed:   { label: '✅ Signed',   color: '#065f46', bg: '#d1fae5' },
+    redlined: { label: '✏ Redlined',  color: '#1e40af', bg: '#dbeafe' },
+    declined: { label: '❌ Declined',  color: '#991b1b', bg: '#fef2f2' },
+    safebox:  { label: '⚠ Safebox',   color: '#c2410c', bg: '#fff7ed' },
+    noReply:  { label: '⏳ No Reply',  color: '#475569', bg: '#f1f5f9' },
+  };
+
   const BuyerCard = ({ b, i, bg, border, avatarBg, bucket }: { b: Buyer; i: number; bg: string; border: string; avatarBg: string; bucket: NdaBucket }) => {
     const btnBase: React.CSSProperties = { fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: 'pointer', border: 'none', fontWeight: 600, flex: 1 };
+    const isThisDragging = draggingBuyerId === b.id;
     return (
-      <div style={{ background: bg, borderRadius: 12, border: `1px solid ${border}`, padding: '12px 14px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
-          <div style={{ width: 30, height: 30, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+      <div style={{ background: bg, borderRadius: 12, border: `1px solid ${border}`, overflow: 'hidden', opacity: isThisDragging ? 0.4 : 1, transition: 'opacity 0.1s' }}>
+
+        {/* Drag handle — only this strip is draggable */}
+        <div
+          draggable={!!b.id}
+          onDragStart={e => {
+            const id = b.id!;
+            dragBuyerRef.current = { buyerId: id, sourceBucket: bucket };
+            e.dataTransfer.effectAllowed = 'move';
+            requestAnimationFrame(() => {
+              if (dragBuyerRef.current?.buyerId === id) setDraggingBuyerId(id);
+            });
+          }}
+          onDragEnd={() => { dragBuyerRef.current = null; setDraggingBuyerId(null); setDragOverBucket(null); }}
+          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', cursor: b.id ? 'grab' : 'default', background: 'rgba(0,0,0,0.03)', borderBottom: `1px solid ${border}`, userSelect: 'none' }}>
+          <span style={{ color: '#94a3b8', fontSize: 13, lineHeight: 1, flexShrink: 0 }}>⠿</span>
+          <div style={{ width: 28, height: 28, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</div>
             <div style={{ fontSize: 10, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.company || b.email}</div>
           </div>
         </div>
 
-        {bucket === 'noReply' && (
-          buyerLoading[i] ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
-          ) : (
+        {/* Card body */}
+        <div style={{ padding: '10px 12px 12px' }}>
+          {b.pinned && (
+            <div style={{ fontSize: 9, fontWeight: 700, color: '#7c3aed', letterSpacing: 0.4, marginBottom: 8 }}>📌 MANUALLY SET</div>
+          )}
+
+          {bucket === 'noReply' && (
             <div style={{ display: 'flex', gap: 5 }}>
-              <button onClick={() => resendTeaser(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>↩ Resend</button>
+              <button onClick={() => openResend(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>↩ Resend</button>
               <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
             </div>
-          )
-        )}
+          )}
 
-        {bucket === 'signed' && (
-          <div style={{ display: 'flex', gap: 5 }}>
-            {b.cimStatus === 'sent' ? (
-              <div style={{ ...btnBase, flex: 1, background: '#dcfce7', color: '#166534', textAlign: 'center', lineHeight: '28px', borderRadius: 8, fontSize: 11, fontWeight: 600 }}>✓ CIM Sent</div>
-            ) : (
-              <button onClick={() => openCompose('cim', i)} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>📋 Send CIM</button>
-            )}
-            <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
-          </div>
-        )}
-
-        {bucket === 'redlined' && (
-          replyingNda[i] ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11, color: COLORS.muted }}><Spinner />Sending…</div>
-          ) : (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button onClick={() => replyToRedline(i, 'accept')} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>Accept</button>
-              <button onClick={() => replyToRedline(i, 'decline')} style={{ ...btnBase, background: COLORS.red, color: '#fff' }}>Decline</button>
+          {bucket === 'signed' && (
+            <div style={{ display: 'flex', gap: 5 }}>
+              {b.cimStatus === 'sent' ? (
+                <div style={{ ...btnBase, flex: 1, background: '#dcfce7', color: '#166534', textAlign: 'center', lineHeight: '28px', borderRadius: 8, fontSize: 11, fontWeight: 600 }}>✓ CIM Sent</div>
+              ) : (
+                <button onClick={() => openCompose('cim', i)} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>📋 Send CIM</button>
+              )}
+              <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
             </div>
-          )
-        )}
+          )}
 
-        {bucket === 'declined' && (
-          <button onClick={() => openCompose('thankyou', i)} style={{ ...btnBase, width: '100%', background: COLORS.purple, color: '#fff' }}>🙏 Send Thank You</button>
-        )}
+          {bucket === 'redlined' && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button onClick={() => setModal({ type: 'redline_confirm', buyerIndex: i, decision: 'accept' })} style={{ ...btnBase, background: COLORS.green, color: '#fff' }}>✅ Accept</button>
+              <button onClick={() => setModal({ type: 'redline_confirm', buyerIndex: i, decision: 'decline' })} style={{ ...btnBase, background: COLORS.red, color: '#fff' }}>❌ Decline</button>
+            </div>
+          )}
 
-        {bucket === 'safebox' && (
-          <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, width: '100%', background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
-        )}
+          {bucket === 'declined' && (
+            <button onClick={() => openCompose('thankyou', i)} style={{ ...btnBase, width: '100%', background: COLORS.purple, color: '#fff' }}>🙏 Send Thank You</button>
+          )}
+
+          {bucket === 'safebox' && (
+            <button onClick={() => openCompose('followup', i)} style={{ ...btnBase, width: '100%', background: '#0e7490', color: '#fff' }}>✉ Follow Up</button>
+          )}
+
+          {/* Move controls */}
+          {b.id && (
+            <div style={{ marginTop: 8 }}>
+              {movingBuyer === b.id ? (
+                <div style={{ background: 'rgba(0,0,0,0.03)', borderRadius: 8, padding: '8px 10px' }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: COLORS.muted, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Move to column</div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {(Object.keys(MOVE_OPTS) as NdaBucket[]).filter(t => t !== bucket).map(t => (
+                      <button key={t} onClick={() => moveBuyer(b.id!, t)}
+                        style={{ fontSize: 10, padding: '4px 8px', borderRadius: 10, border: 'none', cursor: 'pointer', fontWeight: 600, background: MOVE_OPTS[t].bg, color: MOVE_OPTS[t].color }}>
+                        {MOVE_OPTS[t].label}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    {b.pinned && (
+                      <button onClick={() => unpinBuyer(b.id!)}
+                        style={{ fontSize: 10, padding: '4px 8px', borderRadius: 8, border: `1px solid ${COLORS.border}`, cursor: 'pointer', background: '#fff', color: COLORS.muted, fontWeight: 600 }}>
+                        🔓 Let sync control
+                      </button>
+                    )}
+                    <button onClick={() => setMovingBuyer(null)}
+                      style={{ fontSize: 10, padding: '4px 8px', borderRadius: 8, border: `1px solid ${COLORS.border}`, cursor: 'pointer', background: '#fff', color: COLORS.muted }}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button onClick={() => setMovingBuyer(b.id ?? null)}
+                  style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, border: `1px solid ${border}`, background: 'rgba(0,0,0,0.02)', color: b.pinned ? '#7c3aed' : COLORS.muted, cursor: 'pointer', fontWeight: 600 }}>
+                  {b.pinned ? '📌 Pinned · Move column' : '↕ Move to column'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     );
   };
@@ -643,8 +757,17 @@ export default function Home() {
     };
 
     if (modal.type === 'email_preview') {
-      const labels: Record<string, string> = { teaser: 'Teaser Outreach', nda: 'NDA Request', cim: 'CIM Delivery', thankyou: 'Thank You' };
-      const icons: Record<string, string> = { teaser: '📤', nda: '🤝', cim: '📋', thankyou: '🙏' };
+      const labels: Record<string, string> = {
+        teaser: 'Teaser Outreach', nda: 'NDA Request', cim: 'CIM Delivery',
+        thankyou: 'Thank You', redline_accept: 'Accept Redlines', redline_decline: 'Decline Redlines',
+      };
+      const icons: Record<string, string> = {
+        teaser: '📤', nda: '🤝', cim: '📋', thankyou: '🙏', redline_accept: '✅', redline_decline: '❌',
+      };
+      const attachmentFile =
+        modal.emailType === 'teaser' ? (teaserFile?.name || activeDeal?.teaserFile || null) :
+        modal.emailType === 'nda'    ? (ndaFile?.name    || activeDeal?.ndaFile    || null) :
+        modal.emailType === 'cim'    ? (cimFile?.name    || activeDeal?.cimFile    || null) : null;
       const buyer = modal.buyerIndex !== undefined ? buyers[modal.buyerIndex] : undefined;
       const resolved = resolveTemplate(modal.emailType, buyer?.name);
       return (
@@ -661,21 +784,16 @@ export default function Home() {
               <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
             </div>
             <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', marginBottom: '1rem', border: `1px solid ${COLORS.border}` }}>
-              <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>From:</strong> Ardent Advisory Group &lt;deals@ardentadvisory.com&gt;</div>
+              <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>From:</strong> {company.name} &lt;deals@ardentadvisory.com&gt;</div>
               {buyer && <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>To:</strong> {buyer.name} &lt;{buyer.email}&gt;</div>}
               <div style={{ fontSize: 12, color: COLORS.text }}><strong>Subject:</strong> {resolved.subject}</div>
             </div>
             <div style={{ background: COLORS.white, borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, fontSize: 13, color: COLORS.text, lineHeight: 1.8, whiteSpace: 'pre-wrap', marginBottom: '1rem' }}>
               {resolved.body}
             </div>
-            {modal.emailType !== 'thankyou' && (
+            {attachmentFile && (
               <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#166534', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>📎</span>
-                <span>
-                  {modal.emailType === 'teaser' && (teaserFile?.name || activeDeal?.teaserFile || 'Teaser.pdf')}
-                  {modal.emailType === 'nda' && (ndaFile?.name || activeDeal?.ndaFile || 'NDA.pdf')}
-                  {modal.emailType === 'cim' && (cimFile?.name || activeDeal?.cimFile || 'CIM.pdf')}
-                </span>
+                <span>📎</span><span>{attachmentFile}</span>
               </div>
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -836,6 +954,95 @@ export default function Home() {
     }
 
 
+    if (modal.type === 'redline_confirm') {
+      const { buyerIndex, decision } = modal;
+      const buyer = buyers[buyerIndex];
+      const templateKey = decision === 'accept' ? 'redline_accept' : 'redline_decline';
+      const resolved = resolveTemplate(templateKey, buyer?.name);
+      const replySubject = buyer?.lastReplySubject
+        ? (buyer.lastReplySubject.startsWith('Re:') ? buyer.lastReplySubject : `Re: ${buyer.lastReplySubject}`)
+        : `Re: NDA — ${dealName}`;
+      const isSending = redlineConfirmSending;
+      const accentColor = decision === 'accept' ? COLORS.green : COLORS.red;
+      const handleSend = async () => {
+        setRedlineConfirmSending(true);
+        setModal(null);
+        await replyToRedline(buyerIndex, decision);
+        setRedlineConfirmSending(false);
+      };
+      return (
+        <div style={overlayStyle} onClick={() => { if (!isSending) setModal(null); }}>
+          <div style={{ ...boxStyle, maxWidth: 580 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: decision === 'accept' ? '#f0fdf4' : '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>{decision === 'accept' ? '✅' : '❌'}</div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>{decision === 'accept' ? 'Accept' : 'Decline'} Redlines</div>
+                  {buyer && <div style={{ fontSize: 12, color: COLORS.muted }}>Reply to {buyer.name} &lt;{buyer.email}&gt;</div>}
+                </div>
+              </div>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
+            </div>
+            <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', marginBottom: '1rem', border: `1px solid ${COLORS.border}` }}>
+              <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>From:</strong> {company.name}</div>
+              {buyer && <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>To:</strong> {buyer.name} &lt;{buyer.email}&gt;</div>}
+              <div style={{ fontSize: 12, color: COLORS.text }}><strong>Subject:</strong> {replySubject}</div>
+            </div>
+            <div style={{ background: COLORS.white, borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, fontSize: 13, color: COLORS.text, lineHeight: 1.8, whiteSpace: 'pre-wrap', marginBottom: '1.25rem', maxHeight: 260, overflowY: 'auto' }}>
+              {resolved.body}
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button onClick={() => setModal(null)} disabled={isSending} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: 'pointer', color: COLORS.text, opacity: isSending ? 0.5 : 1 }}>Cancel</button>
+              <button onClick={handleSend} disabled={isSending} style={{ background: accentColor, color: '#fff', border: 'none', borderRadius: 8, padding: '9px 22px', fontSize: 13, fontWeight: 600, cursor: isSending ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 8, opacity: isSending ? 0.8 : 1 }}>
+                {isSending && <Spinner light />}
+                {isSending ? 'Sending…' : `Send ${decision === 'accept' ? 'Acceptance' : 'Declination'}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (modal.type === 'resend_all_confirm') {
+      const noReplyBuyerList = buyers.filter(b => !b.replyType && b.teaserStatus === 'sent');
+      const { subject, body } = resolveTemplate('teaser');
+      const previewSubject = `Follow-Up: ${subject}`;
+      return (
+        <div style={overlayStyle} onClick={() => { if (!resendingAll) setModal(null); }}>
+          <div style={{ ...boxStyle, maxWidth: 580 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>↩</div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Resend Teaser to {noReplyBuyerList.length} buyer{noReplyBuyerList.length !== 1 ? 's' : ''}</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>Buyers who haven't replied yet</div>
+                </div>
+              </div>
+              <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', cursor: 'pointer', fontSize: 16, color: COLORS.muted, width: 32, height: 32, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
+            </div>
+            <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', marginBottom: '1rem', border: `1px solid ${COLORS.border}` }}>
+              <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>From:</strong> {company.name}</div>
+              <div style={{ fontSize: 12, color: COLORS.text, marginBottom: 4 }}><strong>To:</strong> {noReplyBuyerList.map(b => b.name).join(', ')}</div>
+              <div style={{ fontSize: 12, color: COLORS.text }}><strong>Subject:</strong> {previewSubject}</div>
+            </div>
+            <div style={{ background: COLORS.white, borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, fontSize: 13, color: COLORS.text, lineHeight: 1.8, whiteSpace: 'pre-wrap', marginBottom: '1rem', maxHeight: 220, overflowY: 'auto' }}>
+              {body}
+            </div>
+            <div style={{ background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px', marginBottom: '1.25rem', fontSize: 12, color: '#92400e' }}>
+              ℹ️ [Buyer Name] and [Signature] will be substituted individually for each recipient.
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button onClick={() => setModal(null)} disabled={resendingAll} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '9px 18px', fontSize: 13, cursor: 'pointer', color: COLORS.text, opacity: resendingAll ? 0.5 : 1 }}>Cancel</button>
+              <button onClick={() => { setModal(null); resendTeaserAll(); }} disabled={resendingAll} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '9px 22px', fontSize: 13, fontWeight: 600, cursor: resendingAll ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}>
+                {resendingAll && <Spinner light />}
+                {resendingAll ? 'Sending…' : `Send to ${noReplyBuyerList.length} Buyer${noReplyBuyerList.length !== 1 ? 's' : ''}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return null;
   };
 
@@ -886,6 +1093,7 @@ export default function Home() {
         </div>
 
         <NavBtn label="👤 Contacts" onClick={() => window.location.href = '/contacts'} />
+        <NavBtn label="📅 Weekly Review" onClick={() => window.location.href = '/review'} />
         <NavBtn label="⚙ Settings" onClick={() => window.location.href = '/settings'} />
         <NavBtn label="+ New Deal" onClick={openNewDeal} />
 
@@ -940,8 +1148,7 @@ export default function Home() {
             {deals.map(deal => {
               const cfg = stageConfig[deal.stage];
               const cimsSent = deal.buyers.filter(b => b.cimStatus === 'sent').length;
-              const interested = deal.buyers.filter(b => b.teaserStatus === 'interested').length;
-              const ndaSigned = deal.buyers.filter(b => b.ndaStatus === 'signed').length;
+
 
               return (
                 <div key={deal.id}
@@ -958,35 +1165,24 @@ export default function Home() {
                   }}>
 
                   {/* Top accent line */}
-                  <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: cfg.color, borderRadius: '14px 14px 0 0', opacity: 0.7 }} />
+                  <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: deal.color || cfg.color, borderRadius: '14px 14px 0 0', opacity: 0.7 }} />
 
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, marginTop: 4 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div style={{ width: 42, height: 42, borderRadius: 10, background: cfg.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>
-                        {deal.name[0]}
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.navy, lineHeight: 1.2 }}>{deal.name}</div>
-                        <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>{deal.createdAt} · {deal.buyers.length} buyers</div>
-                      </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, marginTop: 4 }}>
+                    <div style={{ width: 42, height: 42, borderRadius: 10, background: deal.logo ? '#fff' : deal.emoji ? '#f1f5f9' : cfg.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flexShrink: 0, overflow: 'hidden', border: deal.logo ? `1px solid ${COLORS.border}` : 'none' }}>
+                      {deal.logo
+                        ? <img src={deal.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        : deal.emoji || deal.name[0]}
                     </div>
-                    <span style={{ fontSize: 10, background: cfg.bg, color: cfg.color, padding: '3px 8px', borderRadius: 20, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, flexShrink: 0 }}>
-                      {cfg.label}
-                    </span>
-                  </div>
-
-                  {/* Progress bar */}
-                  <div style={{ background: '#f1f5f9', borderRadius: 4, height: 5, marginBottom: 12, overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${cfg.pct}%`, background: cfg.color, borderRadius: 4, transition: 'width 0.5s ease', opacity: 0.8 }} />
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.navy, lineHeight: 1.2 }}>{deal.name}</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>{deal.createdAt} · {deal.buyers.length} buyers</div>
+                    </div>
                   </div>
 
                   {/* Buyer stats */}
                   <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
                     {deal.buyers.length === 0 && <span style={{ fontSize: 11, color: COLORS.muted }}>No buyers added yet</span>}
-                    {interested > 0 && <span style={{ fontSize: 11, background: '#dbeafe', color: '#1e40af', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>👀 {interested} interested</span>}
-                    {ndaSigned > 0 && <span style={{ fontSize: 11, background: '#d1fae5', color: '#065f46', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>✍️ {ndaSigned} NDA signed</span>}
                     {cimsSent > 0 && <span style={{ fontSize: 11, background: '#ede9fe', color: '#5b21b6', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>📋 {cimsSent} CIM sent</span>}
-                    {deal.teaserFile && <span style={{ fontSize: 11, background: '#f0fdf4', color: '#166534', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>📎 Teaser ready</span>}
                   </div>
 
                   {/* Action buttons */}
@@ -1100,41 +1296,98 @@ export default function Home() {
                   <div style={{ fontSize: 12, color: COLORS.muted }}>Upload your Teaser, NDA, and full CIM</div>
                 </div>
               </div>
+
+              {/* Deal name */}
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal name <span style={{ color: COLORS.red }}>*</span></label>
                 <input value={dealName} onChange={e => setDealName(e.target.value)} placeholder="e.g. Acme Manufacturing Co."
                   style={{ width: '100%', fontSize: 13, padding: '10px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', background: '#fafafa', color: COLORS.text }} />
               </div>
-              {[
-                { label: 'Teaser CIM', sublabel: 'Sent to all buyers in initial outreach', id: 'teaser-input', file: teaserFile, setter: setTeaserFile, icon: '📄', existing: activeDeal?.teaserFile },
-                { label: 'NDA Template', sublabel: 'Sent to interested buyers', id: 'nda-input', file: ndaFile, setter: setNdaFile, icon: '🤝', existing: activeDeal?.ndaFile },
-                { label: 'Full CIM', sublabel: 'Sent only after NDA is signed', id: 'cim-input', file: cimFile, setter: setCimFile, icon: '📋', existing: activeDeal?.cimFile },
-              ].map(doc => (
-                <div key={doc.id} style={{ marginBottom: '1rem' }}>
-                  <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 4 }}>
-                    {doc.label} <span style={{ color: COLORS.red }}>*</span>
-                    <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400, marginLeft: 6 }}>{doc.sublabel}</span>
-                  </label>
-                  <div onClick={() => document.getElementById(doc.id)?.click()}
-                    style={{ border: `2px dashed ${doc.file ? COLORS.green : doc.existing ? '#f59e0b' : '#cbd5e1'}`, borderRadius: 10, padding: '14px 16px', cursor: 'pointer', background: doc.file ? '#f0fdf4' : doc.existing ? '#fffbeb' : '#fafafa', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span style={{ fontSize: 22 }}>{doc.file ? '✅' : doc.existing ? '📎' : doc.icon}</span>
-                    <div>
-                      <div style={{ fontSize: 13, color: doc.file ? '#166534' : doc.existing ? '#92400e' : COLORS.muted, fontWeight: doc.file || doc.existing ? 600 : 400 }}>
-                        {doc.file ? doc.file.name : doc.existing ? `Re-attach to send: ${doc.existing}` : `Click to attach ${doc.label} (PDF)`}
-                      </div>
-                      {!doc.file && !doc.existing && <div style={{ fontSize: 11, color: '#94a3b8' }}>PDF, DOC, or DOCX</div>}
-                      {!doc.file && doc.existing && <div style={{ fontSize: 11, color: '#92400e' }}>File must be re-attached each session</div>}
-                    </div>
-                    <input id={doc.id} type="file" accept=".pdf,.doc,.docx" style={{ display: 'none' }}
-                      onChange={e => {
-                        const f = e.target.files?.[0];
-                        if (f) doc.setter(f);
-                        e.target.value = '';
-                      }} />
+
+              {/* Customization row: color + icon */}
+              <div style={{ display: 'flex', gap: 16, marginBottom: '1rem', flexWrap: 'wrap' }}>
+                {/* Color swatches */}
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Card color</label>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {['#2563eb','#7c3aed','#059669','#0891b2','#d97706','#dc2626','#db2777','#475569','#0a1f3d'].map(c => (
+                      <button key={c} onClick={() => setDealColor(dealColor === c ? '' : c)}
+                        style={{ width: 26, height: 26, borderRadius: '50%', background: c, border: 'none', cursor: 'pointer', flexShrink: 0,
+                          outline: dealColor === c ? `2px solid ${c}` : 'none', outlineOffset: 2, boxShadow: dealColor === c ? `0 0 0 2px #fff, 0 0 0 4px ${c}` : 'none' }} />
+                    ))}
                   </div>
                 </div>
-              ))}
-              <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '10px 14px', marginBottom: '1.25rem', fontSize: 12, color: '#92400e' }}>
+
+                {/* Emoji / logo */}
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal icon</label>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {/* Preview */}
+                    {(dealEmoji || dealLogo) && (
+                      <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#f1f5f9', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
+                        {dealLogo ? <img src={dealLogo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : dealEmoji}
+                      </div>
+                    )}
+                    <input
+                      value={dealEmoji}
+                      onChange={e => {
+                        const val = e.target.value;
+                        if (!val) { setDealEmoji(''); setDealLogo(''); return; }
+                        const segs = [...new Intl.Segmenter().segment(val)];
+                        setDealEmoji(segs[segs.length - 1]?.segment ?? '');
+                        setDealLogo('');
+                      }}
+                      placeholder="🏭 emoji"
+                      style={{ width: 80, fontSize: 13, padding: '6px 8px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', background: '#fafafa', color: COLORS.text, textAlign: 'center' }}
+                    />
+                    <span style={{ fontSize: 11, color: COLORS.muted }}>or</span>
+                    <button onClick={() => document.getElementById('logo-input')?.click()}
+                      style={{ fontSize: 11, padding: '6px 10px', borderRadius: 8, border: `1px solid ${COLORS.border}`, background: '#fafafa', color: COLORS.text, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      {dealLogo ? '✅ Image set' : '📷 Upload image'}
+                    </button>
+                    <input id="logo-input" type="file" accept="image/*" style={{ display: 'none' }}
+                      onChange={e => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const reader = new FileReader();
+                        reader.onload = ev => { setDealLogo(ev.target?.result as string); setDealEmoji(''); };
+                        reader.readAsDataURL(f);
+                        e.target.value = '';
+                      }} />
+                    {(dealEmoji || dealLogo) && (
+                      <button onClick={() => { setDealEmoji(''); setDealLogo(''); }}
+                        style={{ fontSize: 11, color: COLORS.muted, background: 'none', border: 'none', cursor: 'pointer', padding: '2px 4px' }}>✕</button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact file rows */}
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Documents <span style={{ color: COLORS.red }}>*</span></label>
+                {[
+                  { label: 'Teaser CIM', sublabel: 'initial outreach', id: 'teaser-input', file: teaserFile, setter: setTeaserFile, icon: '📄', existing: activeDeal?.teaserFile },
+                  { label: 'NDA Template', sublabel: 'interested buyers', id: 'nda-input', file: ndaFile, setter: setNdaFile, icon: '🤝', existing: activeDeal?.ndaFile },
+                  { label: 'Full CIM', sublabel: 'post-NDA', id: 'cim-input', file: cimFile, setter: setCimFile, icon: '📋', existing: activeDeal?.cimFile },
+                ].map(doc => (
+                  <div key={doc.id} onClick={() => document.getElementById(doc.id)?.click()}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', marginBottom: 6, borderRadius: 8,
+                      border: `1px dashed ${doc.file ? COLORS.green : doc.existing ? '#f59e0b' : '#cbd5e1'}`,
+                      background: doc.file ? '#f0fdf4' : doc.existing ? '#fffbeb' : '#fafafa',
+                      cursor: 'pointer', transition: 'all 0.15s' }}>
+                    <span style={{ fontSize: 14 }}>{doc.file ? '✅' : doc.existing ? '📎' : doc.icon}</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: COLORS.navy, flexShrink: 0 }}>{doc.label}</span>
+                    <span style={{ fontSize: 11, color: COLORS.muted, flexShrink: 0 }}>· {doc.sublabel}</span>
+                    <span style={{ fontSize: 11, flex: 1, textAlign: 'right', color: doc.file ? '#166534' : doc.existing ? '#92400e' : '#94a3b8', fontWeight: doc.file || doc.existing ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {doc.file ? doc.file.name : doc.existing ? doc.existing : 'click to attach'}
+                    </span>
+                    <input id={doc.id} type="file" accept=".pdf,.doc,.docx" style={{ display: 'none' }}
+                      onChange={e => { const f = e.target.files?.[0]; if (f) doc.setter(f); e.target.value = ''; }} />
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px', marginBottom: '1.25rem', fontSize: 11, color: '#92400e' }}>
                 🔒 Documents are only sent when you explicitly trigger it
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -1351,60 +1604,49 @@ export default function Home() {
                 </button>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: 14, alignItems: 'flex-start', marginBottom: '1.25rem' }}>
-                {/* Not Replied */}
-                <div style={{ minWidth: 0 }}>
-                  <ColHeader text="Not Replied" count={noReplyBuyers.length} color="#92400e" bg="#fef3c7"
-                    action={noReplyBuyers.length > 0 ? (
-                      <button onClick={resendTeaserAll} disabled={resendingAll} style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>{resendingAll ? 'Sending…' : `↩ Resend All (${noReplyBuyers.length})`}</button>
-                    ) : undefined}
-                  />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {noReplyBuyers.length === 0
-                      ? <NdaEmpty msg="All buyers have replied." />
-                      : noReplyBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fffbeb" border="#fcd34d" avatarBg="#92400e" bucket="noReply" />)
-                    }
+                {([
+                  { bucket: 'noReply'  as NdaBucket, label: 'Not Replied', color: '#92400e', bg: '#fef3c7', cardBg: '#fffbeb', cardBorder: '#fcd34d', avatarBg: '#92400e', dropBorder: '#f59e0b', buyers: noReplyBuyers, empty: 'All buyers have replied.' },
+                  { bucket: 'signed'   as NdaBucket, label: 'NDA Signed',  color: '#065f46', bg: '#d1fae5', cardBg: '#f0fdf4', cardBorder: '#86efac', avatarBg: '#065f46', dropBorder: '#059669', buyers: signedBuyers,  empty: 'No signed NDAs yet.' },
+                  { bucket: 'redlined' as NdaBucket, label: 'Redlined',    color: '#1e40af', bg: '#dbeafe', cardBg: '#eff6ff', cardBorder: '#bfdbfe', avatarBg: '#1e40af', dropBorder: '#3b82f6', buyers: redlinedBuyers, empty: 'No redlines received yet.' },
+                  { bucket: 'declined' as NdaBucket, label: 'Declined',    color: '#991b1b', bg: '#fef2f2', cardBg: '#fff5f5', cardBorder: '#fecaca', avatarBg: '#991b1b', dropBorder: '#ef4444', buyers: declinedBuyers, empty: 'No declines yet.' },
+                  { bucket: 'safebox'  as NdaBucket, label: '⚠ Safebox',  color: '#c2410c', bg: '#fff7ed', cardBg: '#fff7ed', cardBorder: '#fed7aa', avatarBg: '#c2410c', dropBorder: '#f97316', buyers: safeboxBuyers,  empty: 'No unclassified replies.' },
+                ] as const).map(col => (
+                  <div key={col.bucket}
+                    style={{ minWidth: 0, borderRadius: 10, padding: 3, border: `2px ${dragOverBucket === col.bucket ? 'dashed' : 'solid'} ${dragOverBucket === col.bucket ? col.dropBorder : 'transparent'}`, transition: 'border-color 0.15s, background 0.15s', background: dragOverBucket === col.bucket ? `${col.cardBg}88` : 'transparent' }}
+                    onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOverBucket !== col.bucket) setDragOverBucket(col.bucket); }}
+                    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverBucket(null); }}
+                    onDrop={e => {
+                      e.preventDefault();
+                      const drag = dragBuyerRef.current;
+                      if (drag && drag.sourceBucket !== col.bucket) moveBuyer(drag.buyerId, col.bucket);
+                      setDragOverBucket(null);
+                    }}
+                  >
+                    <ColHeader text={col.label} count={col.buyers.length} color={col.color} bg={col.bg}
+                      action={col.bucket === 'noReply' && col.buyers.length > 0 ? (
+                        <button
+                          onClick={() => {
+                            if (!teaserFile) { showToast('Please re-attach the teaser file first — go back to Upload Docs.', false); return; }
+                            setModal({ type: 'resend_all_confirm' });
+                          }}
+                          disabled={resendingAll}
+                          style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>
+                          {resendingAll ? 'Sending…' : `↩ Resend All (${col.buyers.length})`}
+                        </button>
+                      ) : undefined}
+                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 440, overflowY: 'auto', paddingRight: 2 }}>
+                      {col.buyers.length === 0
+                        ? <NdaEmpty msg={col.empty} />
+                        : col.buyers.map(({ b, i }) => (
+                            <div key={i} style={{ flexShrink: 0 }}>
+                              <BuyerCard b={b} i={i} bg={col.cardBg} border={col.cardBorder} avatarBg={col.avatarBg} bucket={col.bucket} />
+                            </div>
+                          ))
+                      }
+                    </div>
                   </div>
-                </div>
-                {/* NDA Signed */}
-                <div style={{ minWidth: 0 }}>
-                  <ColHeader text="NDA Signed" count={signedBuyers.length} color="#065f46" bg="#d1fae5" />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {signedBuyers.length === 0
-                      ? <NdaEmpty msg="No signed NDAs yet." />
-                      : signedBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#f0fdf4" border="#86efac" avatarBg="#065f46" bucket="signed" />)
-                    }
-                  </div>
-                </div>
-                {/* Redlined */}
-                <div style={{ minWidth: 0 }}>
-                  <ColHeader text="Redlined" count={redlinedBuyers.length} color="#1e40af" bg="#dbeafe" />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {redlinedBuyers.length === 0
-                      ? <NdaEmpty msg="No redlines received yet." />
-                      : redlinedBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#eff6ff" border="#bfdbfe" avatarBg="#1e40af" bucket="redlined" />)
-                    }
-                  </div>
-                </div>
-                {/* Declined */}
-                <div style={{ minWidth: 0 }}>
-                  <ColHeader text="Declined" count={declinedBuyers.length} color="#991b1b" bg="#fef2f2" />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {declinedBuyers.length === 0
-                      ? <NdaEmpty msg="No declines yet." />
-                      : declinedBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff5f5" border="#fecaca" avatarBg="#991b1b" bucket="declined" />)
-                    }
-                  </div>
-                </div>
-                {/* Safebox — replied but classifier couldn't categorise */}
-                <div style={{ minWidth: 0 }}>
-                  <ColHeader text="⚠ Safebox" count={safeboxBuyers.length} color="#c2410c" bg="#fff7ed" />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {safeboxBuyers.length === 0
-                      ? <NdaEmpty msg="No unclassified replies." />
-                      : safeboxBuyers.map(({ b, i }) => <BuyerCard key={i} b={b} i={i} bg="#fff7ed" border="#fed7aa" avatarBg="#c2410c" bucket="safebox" />)
-                    }
-                  </div>
-                </div>
+                ))}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <button onClick={() => setStep(2)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>

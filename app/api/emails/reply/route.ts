@@ -8,15 +8,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, checkQuota, incrementQuota } from '../../../lib/db';
 import { getZohoAccessToken } from '../../../lib/zoho';
+import { defaultTemplates, defaultCompany, type Templates, type Company } from '../../../lib/defaultSettings';
 
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
 const ZOHO_FROM_NAME = process.env.ZOHO_FROM_NAME || 'Ardent Advisory Group';
 
-const ACCEPT_BODY = (name: string) =>
-  `Dear ${name},\n\nThank you for your revisions. We have reviewed your redlines and are pleased to accept the changes as proposed.\n\nWe look forward to moving forward with this opportunity.\n\nBest regards,\n${ZOHO_FROM_NAME}`;
+function loadSetting<T>(db: ReturnType<typeof getDb>, key: string, fallback: T): T {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  if (!row) return fallback;
+  try { return { ...fallback, ...JSON.parse(row.value) }; } catch { return fallback; }
+}
 
-const DECLINE_BODY = (name: string) =>
-  `Dear ${name},\n\nThank you for your revisions. After careful review, we are unable to accept the proposed changes and would ask that you execute the agreement as originally presented.\n\nPlease don't hesitate to reach out if you have any questions.\n\nBest regards,\n${ZOHO_FROM_NAME}`;
+function applyPlaceholders(text: string, buyerName: string, signature: string): string {
+  return text
+    .replace(/\[Buyer Name\]/g, buyerName)
+    .replace(/\[Deal Name\]/g, '')
+    .replace(/\[Signature\]/g, signature);
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,6 +35,9 @@ export async function POST(req: NextRequest) {
     }
 
     const db = getDb();
+    const templates = loadSetting<Templates>(db, 'templates', defaultTemplates);
+    const company   = loadSetting<Company>(db, 'company', defaultCompany);
+    const signature = company.signature || ZOHO_FROM_NAME;
 
     const buyer = db.prepare('SELECT * FROM buyers WHERE id = ?').get(buyerId) as {
       id: number; name: string; email: string; zoho_record_id: string; zoho_module: string;
@@ -57,7 +68,8 @@ export async function POST(req: NextRequest) {
       ? redlineEmail.subject
       : `Re: ${redlineEmail.subject}`;
 
-    const body = decision === 'accept' ? ACCEPT_BODY(buyer.name) : DECLINE_BODY(buyer.name);
+    const templateKey = decision === 'accept' ? 'redline_accept' : 'redline_decline';
+    const body = applyPlaceholders(templates[templateKey].body, buyer.name, signature);
 
     const mailData = {
       from: { user_name: ZOHO_FROM_NAME, email: ZOHO_FROM_EMAIL },

@@ -1,0 +1,146 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getDb } from '../../lib/db';
+
+function currentMonday(): string {
+  const d = new Date();
+  const day = d.getUTCDay(); // 0=Sun
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setUTCDate(d.getUTCDate() + diff);
+  return d.toISOString().slice(0, 10);
+}
+
+function addDays(dateStr: string, n: number): string {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatLabel(dateStr: string): string {
+  const d = new Date(dateStr + 'T00:00:00Z');
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const rawWeekStart = searchParams.get('weekStart');
+
+  const weekStart = rawWeekStart ?? currentMonday();
+  const weekEnd   = addDays(weekStart, 7); // exclusive upper bound
+  const thisMon   = currentMonday();
+  const hasNext   = weekStart < thisMon;
+
+  const db = getDb();
+
+  // ── Aggregate stats across all deals ──────────────────────────────────────
+
+  const { ndaSigned } = db.prepare(`
+    SELECT COUNT(DISTINCT buyer_id) AS ndaSigned
+    FROM email_events
+    WHERE classified_status = 'nda_signed'
+      AND received_at >= ? AND received_at < ?
+  `).get(weekStart, weekEnd) as { ndaSigned: number };
+
+  const { declined } = db.prepare(`
+    SELECT COUNT(DISTINCT ee.buyer_id) AS declined
+    FROM email_events ee
+    JOIN buyers b ON b.id = ee.buyer_id
+    WHERE ee.classified_status = 'declined'
+      AND ee.received_at >= ? AND ee.received_at < ?
+      AND b.reply_type = 'declined'
+  `).get(weekStart, weekEnd) as { declined: number };
+
+  const { redlined } = db.prepare(`
+    SELECT COUNT(DISTINCT buyer_id) AS redlined
+    FROM email_events
+    WHERE classified_status = 'redlined'
+      AND received_at >= ? AND received_at < ?
+  `).get(weekStart, weekEnd) as { redlined: number };
+
+  const { noResponse } = db.prepare(`
+    SELECT COUNT(DISTINCT al.buyer_id) AS noResponse
+    FROM activity_log al
+    JOIN buyers b ON b.id = al.buyer_id
+    WHERE al.action = 'teaser_sent'
+      AND al.created_at >= ? AND al.created_at < ?
+      AND (b.last_reply_at IS NULL OR b.last_reply_at = '')
+      AND (b.reply_type IS NULL OR b.reply_type = '')
+  `).get(weekStart, weekEnd) as { noResponse: number };
+
+  const { emailsSent } = db.prepare(`
+    SELECT COALESCE(SUM(sent_count), 0) AS emailsSent
+    FROM email_quota
+    WHERE date >= ? AND date < ?
+  `).get(weekStart, weekEnd) as { emailsSent: number };
+
+  const { cimSent } = db.prepare(`
+    SELECT COUNT(*) AS cimSent
+    FROM activity_log
+    WHERE action = 'cim_sent'
+      AND created_at >= ? AND created_at < ?
+  `).get(weekStart, weekEnd) as { cimSent: number };
+
+  // ── Per-deal breakdown ────────────────────────────────────────────────────
+
+  const deals = db.prepare('SELECT id, name FROM deals ORDER BY created_at DESC').all() as { id: number; name: string }[];
+
+  const dealRows = deals.map(deal => {
+    const { ndaSigned: ds } = db.prepare(`
+      SELECT COUNT(DISTINCT ee.buyer_id) AS ndaSigned
+      FROM email_events ee
+      WHERE ee.deal_id = ? AND ee.classified_status = 'nda_signed'
+        AND ee.received_at >= ? AND ee.received_at < ?
+    `).get(deal.id, weekStart, weekEnd) as { ndaSigned: number };
+
+    const { declined: dd } = db.prepare(`
+      SELECT COUNT(DISTINCT ee.buyer_id) AS declined
+      FROM email_events ee
+      JOIN buyers b ON b.id = ee.buyer_id
+      WHERE ee.deal_id = ? AND ee.classified_status = 'declined'
+        AND ee.received_at >= ? AND ee.received_at < ?
+        AND b.reply_type = 'declined'
+    `).get(deal.id, weekStart, weekEnd) as { declined: number };
+
+    const { redlined: dr } = db.prepare(`
+      SELECT COUNT(DISTINCT ee.buyer_id) AS redlined
+      FROM email_events ee
+      WHERE ee.deal_id = ? AND ee.classified_status = 'redlined'
+        AND ee.received_at >= ? AND ee.received_at < ?
+    `).get(deal.id, weekStart, weekEnd) as { redlined: number };
+
+    const { noResponse: dnr } = db.prepare(`
+      SELECT COUNT(DISTINCT al.buyer_id) AS noResponse
+      FROM activity_log al
+      JOIN buyers b ON b.id = al.buyer_id
+      WHERE al.deal_id = ? AND al.action = 'teaser_sent'
+        AND al.created_at >= ? AND al.created_at < ?
+        AND (b.last_reply_at IS NULL OR b.last_reply_at = '')
+        AND (b.reply_type IS NULL OR b.reply_type = '')
+    `).get(deal.id, weekStart, weekEnd) as { noResponse: number };
+
+    const { emailsSent: des } = db.prepare(`
+      SELECT COUNT(*) AS emailsSent
+      FROM activity_log
+      WHERE deal_id = ? AND action IN ('teaser_sent','teaser_resent','nda_sent','cim_sent','thankyou_sent','followup_sent')
+        AND created_at >= ? AND created_at < ?
+    `).get(deal.id, weekStart, weekEnd) as { emailsSent: number };
+
+    const { cimSent: dcs } = db.prepare(`
+      SELECT COUNT(*) AS cimSent
+      FROM activity_log
+      WHERE deal_id = ? AND action = 'cim_sent'
+        AND created_at >= ? AND created_at < ?
+    `).get(deal.id, weekStart, weekEnd) as { cimSent: number };
+
+    return { id: deal.id, name: deal.name, ndaSigned: ds, declined: dd, redlined: dr, noResponse: dnr, emailsSent: des, cimSent: dcs };
+  }).filter(d => d.ndaSigned + d.declined + d.redlined + d.noResponse + d.emailsSent + d.cimSent > 0);
+
+  return NextResponse.json({
+    weekStart,
+    weekEnd: addDays(weekStart, 6), // inclusive end for display
+    weekStartLabel: formatLabel(weekStart),
+    weekEndLabel:   formatLabel(addDays(weekStart, 6)),
+    stats: { ndaSigned, declined, redlined, noResponse, emailsSent, cimSent },
+    deals: dealRows,
+    hasNext,
+  });
+}

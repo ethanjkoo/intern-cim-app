@@ -26,12 +26,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const { id } = await params;
     const db = getDb();
-    const { name, teaserFile, cimFile, ndaFile, stage } = await req.json();
+    const { name, teaserFile, cimFile, ndaFile, stage, color, emoji, logo } = await req.json();
 
     db.prepare(`
-      UPDATE deals SET name = ?, teaser_file = ?, cim_file = ?, nda_file = ?, stage = ?
+      UPDATE deals SET name = ?, teaser_file = ?, cim_file = ?, nda_file = ?, stage = ?, color = ?, emoji = ?, logo = ?
       WHERE id = ?
-    `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, id);
+    `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, color || '', emoji || '', logo || '', id);
 
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(id);
     const buyers = db.prepare(`

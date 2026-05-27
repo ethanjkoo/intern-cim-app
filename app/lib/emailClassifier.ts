@@ -18,6 +18,7 @@ const MIN_SCORE = 5;
 // classification regardless of what else is in the email or how nda_signed scores.
 const HARD_SIGNALS: [RegExp, EmailStatus][] = [
   [/\bred[\s-]?line(?:s|d|ing)?\b/i, 'redlined'],
+  [/\bmark[\s-]?up[s]?\b/i, 'redlined'],
 ];
 
 const NDA_SIGNED_RULES: ScoringRule[] = [

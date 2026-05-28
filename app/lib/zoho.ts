@@ -19,7 +19,6 @@ export async function getZohoAccessToken(): Promise<string> {
     throw new Error('Zoho credentials not configured — check .env.local');
   }
 
-  console.log('[Zoho] Refreshing access token');
   const res = await fetch('https://accounts.zoho.com/oauth/v2/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

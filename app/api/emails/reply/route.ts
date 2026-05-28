@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, checkQuota, incrementQuota } from '../../../lib/db';
 import { getZohoAccessToken } from '../../../lib/zoho';
+import { uploadBase64ToZFS } from '../../../lib/zohoUpload';
 import { defaultTemplates, defaultCompany, type Templates, type Company } from '../../../lib/defaultSettings';
 
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
@@ -28,7 +29,7 @@ function applyPlaceholders(text: string, buyerName: string, signature: string): 
 
 export async function POST(req: NextRequest) {
   try {
-    const { buyerId, dealId, decision } = await req.json();
+    const { buyerId, dealId, decision, subject: customSubject, body: customBody, fileBase64, fileName } = await req.json();
 
     if (!buyerId || !dealId || !['accept', 'decline'].includes(decision)) {
       return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 });
@@ -64,14 +65,24 @@ export async function POST(req: NextRequest) {
 
     const accessToken = await getZohoAccessToken();
 
-    const subject = redlineEmail.subject.startsWith('Re:')
+    const subject = customSubject || (redlineEmail.subject.startsWith('Re:')
       ? redlineEmail.subject
-      : `Re: ${redlineEmail.subject}`;
+      : `Re: ${redlineEmail.subject}`);
 
     const templateKey = decision === 'accept' ? 'redline_accept' : 'redline_decline';
-    const body = applyPlaceholders(templates[templateKey].body, buyer.name, signature);
+    const body = customBody || applyPlaceholders(templates[templateKey].body, buyer.name, signature);
 
-    const mailData = {
+    let attachmentIds: string[] = [];
+    if (fileBase64 && fileName) {
+      try {
+        const fileId = await uploadBase64ToZFS(fileBase64, fileName);
+        attachmentIds = [fileId];
+      } catch (err) {
+        console.warn('[Reply] Attachment upload failed:', err);
+      }
+    }
+
+    const mailData: Record<string, unknown> = {
       from: { user_name: ZOHO_FROM_NAME, email: ZOHO_FROM_EMAIL },
       to: [{ user_name: buyer.name, email: buyer.email }],
       subject,
@@ -79,6 +90,10 @@ export async function POST(req: NextRequest) {
       mail_format: 'text',
       in_reply_to: { message_id: redlineEmail.zoho_message_id },
     };
+
+    if (attachmentIds.length > 0) {
+      mailData.attachments = attachmentIds.map(id => ({ id }));
+    }
 
     const res = await fetch(
       `https://www.zohoapis.com/crm/v8/${buyer.zoho_module || 'Contacts'}/${buyer.zoho_record_id}/actions/send_mail`,
@@ -113,7 +128,6 @@ export async function POST(req: NextRequest) {
       );
     })();
 
-    console.log(`[Reply] NDA redlines ${decision}ed for ${buyer.name} <${buyer.email}>`);
     return NextResponse.json({ success: true });
 
   } catch (error) {

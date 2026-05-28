@@ -58,7 +58,6 @@ export async function GET(req: NextRequest) {
     const contacts = data.data.map(parseContact);
     const hasMore = data.info?.more_records === true;
 
-    console.log(`[Zoho CRM] Contacts — page ${page}, search "${search}", industry "${industry}", count ${contacts.length}, hasMore ${hasMore}`);
     return NextResponse.json({ contacts, hasMore });
   } catch (error) {
     console.error('[Zoho CRM] Contacts error:', error);

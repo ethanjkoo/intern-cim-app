@@ -93,6 +93,7 @@ function initializeSchema(db: Database.Database) {
   try { db.exec("ALTER TABLE deals ADD COLUMN color TEXT DEFAULT ''"); } catch {}
   try { db.exec("ALTER TABLE deals ADD COLUMN emoji TEXT DEFAULT ''"); } catch {}
   try { db.exec("ALTER TABLE deals ADD COLUMN logo  TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE deals ADD COLUMN mode TEXT DEFAULT 'automatic'"); } catch {}
 
   // Safe column migrations for buyers
   try { db.exec("ALTER TABLE buyers ADD COLUMN pinned INTEGER DEFAULT 0"); } catch {}
@@ -124,6 +125,7 @@ function initializeSchema(db: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_email_events_deal ON email_events(deal_id);
     CREATE INDEX IF NOT EXISTS idx_email_events_buyer ON email_events(buyer_id);
+    CREATE INDEX IF NOT EXISTS idx_email_events_buyer_dir_time ON email_events(buyer_id, direction, received_at DESC);
   `);
 
   // Safe column migration for email_events (for installs before has_attachment was added)

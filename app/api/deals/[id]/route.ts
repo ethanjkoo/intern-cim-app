@@ -11,7 +11,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
     const buyers = db.prepare(`
       SELECT b.*,
-        (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject
+        (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject,
+        (SELECT has_attachment FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_has_attachment
       FROM buyers b WHERE b.deal_id = ?
     `).all(id);
     const log = db.prepare('SELECT * FROM activity_log WHERE deal_id = ? ORDER BY created_at DESC').all(id);
@@ -26,21 +27,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   try {
     const { id } = await params;
     const db = getDb();
-    const { name, teaserFile, cimFile, ndaFile, stage, color, emoji, logo } = await req.json();
+    const { name, teaserFile, cimFile, ndaFile, stage, color, emoji, logo, mode } = await req.json();
 
     db.prepare(`
-      UPDATE deals SET name = ?, teaser_file = ?, cim_file = ?, nda_file = ?, stage = ?, color = ?, emoji = ?, logo = ?
+      UPDATE deals SET name = ?, teaser_file = ?, cim_file = ?, nda_file = ?, stage = ?, color = ?, emoji = ?, logo = ?, mode = ?
       WHERE id = ?
-    `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, color || '', emoji || '', logo || '', id);
+    `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, color || '', emoji || '', logo || '', mode || 'automatic', id);
 
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(id);
     const buyers = db.prepare(`
       SELECT b.*,
-        (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject
+        (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject,
+        (SELECT has_attachment FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_has_attachment
       FROM buyers b WHERE b.deal_id = ?
     `).all(id);
 
-    return NextResponse.json({ deal: { ...(deal as object), buyers } });
+    return NextResponse.json({ deal: { ...(deal as Record<string, unknown>), buyers } });
   } catch (error) {
     return NextResponse.json({ error: 'Failed to update deal' }, { status: 500 });
   }

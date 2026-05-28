@@ -14,29 +14,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, checkQuota, incrementQuota } from '../lib/db';
 import { getZohoAccessToken } from '../lib/zoho';
+import { uploadToZFS } from '../lib/zohoUpload';
 
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
 const ZOHO_FROM_NAME = process.env.ZOHO_FROM_NAME || 'Ardent Advisory Group';
-
-async function uploadToZFS(fileBuffer: Buffer, fileName: string, accessToken: string): Promise<string> {
-  const formData = new FormData();
-  const blob = new Blob([new Uint8Array(fileBuffer)], { type: 'application/octet-stream' });
-  formData.append('file', blob, fileName);
-
-  const res = await fetch('https://www.zohoapis.com/crm/v8/files', {
-    method: 'POST',
-    headers: {
-      Authorization: `Zoho-oauthtoken ${accessToken}`,
-    },
-    body: formData,
-  });
-  const data = await res.json();
-  const fileId = data.data?.[0]?.details?.id;
-  if (!fileId) {
-    throw new Error(`ZFS upload failed: ${JSON.stringify(data)}`);
-  }
-  return fileId as string;
-}
 
 async function sendZohoMail(params: {
   module: string;
@@ -200,7 +181,6 @@ export async function POST(req: NextRequest) {
 
     incrementQuota(db, quota.today);
 
-    console.log(`[Zoho Mail] Sent ${emailType} to ${buyer.name} <${buyer.email}> — deal: ${dealName} (id: ${dealId})`);
     return NextResponse.json({ success: true, message: `${emailType} email sent to ${buyer.name}` });
 
   } catch (error) {

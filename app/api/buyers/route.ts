@@ -11,6 +11,9 @@ export async function POST(req: NextRequest) {
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(dealId, name, email, company || '', zohoRecordId || '', zohoModule || 'Contacts');
 
+    db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)')
+      .run(dealId, result.lastInsertRowid, 'buyer_added', JSON.stringify({ name, email, company: company || '' }));
+
     const buyer = db.prepare('SELECT * FROM buyers WHERE id = ?').get(result.lastInsertRowid);
     return NextResponse.json({ buyer });
   } catch (error) {

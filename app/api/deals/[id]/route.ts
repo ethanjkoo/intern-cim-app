@@ -29,10 +29,17 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const db = getDb();
     const { name, teaserFile, cimFile, ndaFile, stage, color, emoji, logo, mode } = await req.json();
 
+    const current = db.prepare('SELECT stage FROM deals WHERE id = ?').get(id) as { stage: string } | undefined;
+
     db.prepare(`
       UPDATE deals SET name = ?, teaser_file = ?, cim_file = ?, nda_file = ?, stage = ?, color = ?, emoji = ?, logo = ?, mode = ?
       WHERE id = ?
     `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, color || '', emoji || '', logo || '', mode || 'automatic', id);
+
+    if (current && stage && stage !== current.stage) {
+      db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)')
+        .run(id, null, 'deal_stage_changed', JSON.stringify({ from: current.stage, to: stage }));
+    }
 
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(id);
     const buyers = db.prepare(`

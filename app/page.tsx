@@ -43,6 +43,7 @@ export default function Home() {
   const [composeBody, setComposeBody] = useState('');
   const [composeExtraFile, setComposeExtraFile] = useState<File | null>(null);
   const [composeSending, setComposeSending] = useState(false);
+  const [draftTemplates, setDraftTemplates] = useState<Record<string, { subject: string; body: string }>>({});
   const [crmAppending, setCrmAppending] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -50,6 +51,9 @@ export default function Home() {
 
   const [deals, setDeals] = useState<Deal[]>([]);
   const [activeDeal, setActiveDeal] = useState<Deal | null>(null);
+
+  const activeDealRef = useRef<Deal | null>(null);
+  activeDealRef.current = activeDeal; // kept for use in non-reactive callbacks
   const [step, setStep] = useState(0);
   const [dealName, setDealName] = useState('');
   const [dealColor, setDealColor] = useState('');
@@ -67,7 +71,7 @@ export default function Home() {
   const [crmPage, setCrmPage] = useState(1);
   const [crmHasMore, setCrmHasMore] = useState(false);
   const [crmLoading, setCrmLoading] = useState(false);
-  const [crmSelected, setCrmSelected] = useState<Set<string>>(new Set());
+  const [crmSelected, setCrmSelected] = useState<Map<string, CrmContact>>(new Map());
   const crmDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const crmListRef = useRef<HTMLDivElement>(null);
 
@@ -116,10 +120,22 @@ export default function Home() {
 
   useEffect(() => {
     if (step === 1) {
-      setCrmSearch(''); setCrmSelected(new Set()); setBuyerSource('crm'); setSelectedCampaignKey('');
+      setCrmSearch(''); setCrmSelected(new Map()); setBuyerSource('crm'); setSelectedCampaignKey('');
       loadCrmContacts(1, '', false);
     }
-  }, [step]);
+    // Reload buyers from server whenever the tracking step is active and a deal ID is known.
+    // activeDeal?.id is in the dep array so this re-fires if the deal is created async
+    // (new-deal flow: setActiveDeal resolves after setStep, so the ref would be stale).
+    const isTracking = (step === 3 && dealMode === 'automatic') || (step === 2 && dealMode === 'hybrid');
+    const dealId = activeDeal?.id;
+    if (isTracking && dealId) {
+      fetch(`/api/deals/${dealId}`)
+        .then(r => r.json())
+        .then(data => { if (data.deal?.buyers) setBuyers((data.deal.buyers as Record<string, unknown>[]).map(mapBuyer)); })
+        .catch(() => {});
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, dealMode, activeDeal?.id]);
 
   const loadCrmContacts = async (pageNum: number, searchStr: string, append: boolean) => {
     const savedScrollTop = append ? (crmListRef.current?.scrollTop ?? 0) : 0;
@@ -314,6 +330,7 @@ export default function Home() {
   };
 
   const updateBuyerField = async (buyerId: number, field: string, value: string) => {
+    const oldBuyer = buyers.find(b => b.id === buyerId);
     await fetch(`/api/buyers/${buyerId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -325,12 +342,17 @@ export default function Home() {
       const action =
         (field === 'ndaStatus' && value === 'signed')   ? 'nda_signed' :
         (field === 'ndaStatus' && value === 'declined') ? 'nda_declined' :
-        (field === 'cimStatus' && value === 'sent')     ? 'cim_sent' : null;
+        (field === 'cimStatus' && value === 'sent')     ? 'cim_sent' :
+        field === 'teaserStatus'                         ? 'teaser_status_changed' :
+        field === 'ndaStatus'                            ? 'nda_status_changed' :
+        field === 'cimStatus'                            ? 'cim_status_changed' : null;
       if (action) {
+        const from = oldBuyer ? (oldBuyer as Record<string, unknown>)[field] as string | undefined : undefined;
+        const details = JSON.stringify({ from: from ?? '', to: value });
         fetch('/api/activity', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ dealId, buyerId, action }),
+          body: JSON.stringify({ dealId, buyerId, action, details }),
         });
       }
     }
@@ -379,11 +401,22 @@ export default function Home() {
     redlined: redlinedBuyers, declined: declinedBuyers, safebox: safeboxBuyers,
   };
 
+  const handleStepClick = async (i: number) => {
+    const trackingStep = dealMode === 'automatic' ? 3 : 2;
+    // If jumping from Add Buyers to tracking (or beyond) with unsaved buyers and an existing deal,
+    // save first — otherwise the tracking useEffect fetches from DB and overwrites local state.
+    if (step === 1 && i >= trackingStep && activeDeal?.id && buyers.some(b => !b.id)) {
+      await ensureSaved();
+    }
+    setStep(i);
+  };
+
   const openNewDeal = () => {
     setActiveDeal(null); setStep(0); setDealName('');
     setDealColor(''); setDealEmoji(''); setDealLogo('');
     setTeaserFile(null); setCimFile(null); setNdaFile(null); setBuyers([]);
     setImportFile(null); setImportPreviewRows([]); setImportError(null);
+    setDraftTemplates({});
     setModal({ type: 'deal_mode_select' });
   };
 
@@ -415,6 +448,9 @@ export default function Home() {
   const moveBuyer = async (buyerId: number, target: NdaBucket) => {
     const buyer = buyers.find(b => b.id === buyerId);
     if (!buyer) return;
+    const prevBucket: string = buyer.replyType
+      ? (buyer.cimStatus === 'sent' ? 'cimSent' : buyer.replyType)
+      : (buyer.lastReplyAt ? 'safebox' : 'noReply');
     const replyType =
       target === 'signed'   ? 'signed'   :
       target === 'cimSent'  ? 'signed'   :
@@ -431,6 +467,13 @@ export default function Home() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    if (activeDeal?.id) {
+      fetch('/api/activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dealId: activeDeal.id, buyerId, action: 'buyer_moved', details: JSON.stringify({ from: prevBucket, to: target }) }),
+      });
+    }
     setBuyers(prev => prev.map(b => {
       if (b.id !== buyerId) return b;
       return {
@@ -445,12 +488,28 @@ export default function Home() {
     setDraggingBuyerId(null);
   };
 
+  const dismissNewReply = async (buyerId: number) => {
+    await fetch(`/api/buyers/${buyerId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hasNewReply: false }),
+    });
+    setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, hasNewReply: false } : b));
+  };
+
   const unpinBuyer = async (buyerId: number) => {
     await fetch(`/api/buyers/${buyerId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pinned: 0 }),
     });
+    if (activeDeal?.id) {
+      fetch('/api/activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dealId: activeDeal.id, buyerId, action: 'buyer_unpinned', details: '' }),
+      });
+    }
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, pinned: false } : b));
     setMovingBuyer(null);
   };
@@ -504,7 +563,8 @@ export default function Home() {
     const targetBuyers = currentBuyers.filter(b => teaserSelected.has(b.email));
 
     const sendResults = await Promise.all(targetBuyers.map(async (buyer) => {
-      const { subject, body } = resolveTemplate('teaser', buyer.name);
+      const draft = draftTemplates[buyer.email];
+      const { subject, body } = draft ?? resolveTemplate('teaser', buyer.name);
       const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
       if (result.success && buyer.id) {
         await Promise.all([
@@ -521,22 +581,35 @@ export default function Home() {
     setSendingTeaser(false);
 
     const successEmails = new Set(targetBuyers.filter((_, i) => sendResults[i]).map(b => b.email));
-    const localFallback = () =>
-      setBuyers(prev => prev.map(b => successEmails.has(b.email) ? { ...b, teaserStatus: 'sent' as const } : b));
 
-    // Reload buyers from server to ensure stale-closure state doesn't drop existing buyers
-    if (activeDeal?.id) {
+    // Remove successfully sent buyers from the selection and clear their drafts
+    setTeaserSelected(prev => {
+      const next = new Set(prev);
+      successEmails.forEach(email => next.delete(email));
+      return next;
+    });
+    setDraftTemplates(prev => {
+      const next = { ...prev };
+      successEmails.forEach(email => delete next[email]);
+      return next;
+    });
+
+    // Optimistically mark sent buyers immediately so tracking reflects them right away
+    setBuyers(prev => prev.map(b => successEmails.has(b.email) ? { ...b, teaserStatus: 'sent' as const } : b));
+
+    // Reload buyers from server to pick up any other fields, but preserve teaserStatus
+    // for successfully sent buyers so the tracking view is never wrong
+    if (dealId) {
       try {
-        const dealRes = await fetch(`/api/deals/${activeDeal.id}`);
+        const dealRes = await fetch(`/api/deals/${dealId}`);
         const dealData = await dealRes.json();
         if (dealData.deal?.buyers) {
-          setBuyers((dealData.deal.buyers as Record<string, unknown>[]).map(mapBuyer));
-        } else {
-          localFallback();
+          setBuyers((dealData.deal.buyers as Record<string, unknown>[]).map(b => {
+            const mapped = mapBuyer(b);
+            return successEmails.has(mapped.email) ? { ...mapped, teaserStatus: 'sent' as const } : mapped;
+          }));
         }
-      } catch { localFallback(); }
-    } else {
-      localFallback();
+      } catch {}
     }
 
     if (failCount === 0) {
@@ -645,18 +718,25 @@ export default function Home() {
     setModal({ type: 'redline_confirm', buyerIndex, decision });
   };
 
-  const openCompose = (emailType: keyof Templates, buyerIndex: number) => {
+  const openCompose = (emailType: keyof Templates, buyerIndex: number, editOnly?: boolean) => {
     const buyer = buyers[buyerIndex];
-    const { subject, body } = resolveTemplate(emailType, buyer?.name);
+    const draft = editOnly ? draftTemplates[buyer?.email ?? ''] : null;
+    const { subject, body } = draft ?? resolveTemplate(emailType, buyer?.name);
     const resolvedSubject =
-      buyer?.lastReplySubject && ['thankyou', 'cim', 'followup'].includes(emailType)
+      !draft && buyer?.lastReplySubject && ['thankyou', 'cim', 'followup'].includes(emailType)
         ? (buyer.lastReplySubject.startsWith('Re:') ? buyer.lastReplySubject : `Re: ${buyer.lastReplySubject}`)
         : subject;
     setComposeSubject(resolvedSubject);
     setComposeBody(body);
     setComposeExtraFile(null);
     setComposeSending(false);
-    setModal({ type: 'compose', emailType, buyerIndex });
+    setModal({ type: 'compose', emailType, buyerIndex, editOnly });
+  };
+
+  const saveDraft = (subject: string, body: string, buyerIndex: number) => {
+    const buyer = buyers[buyerIndex];
+    if (!buyer) return;
+    setDraftTemplates(prev => ({ ...prev, [buyer.email]: { subject, body } }));
   };
 
   const sendCompose = async () => {
@@ -682,7 +762,20 @@ export default function Home() {
       fresh: modal.fresh ?? false,
     });
     if (result.success) {
-      if (buyer.id) {
+      // Ensure the buyer is persisted so we can update their status
+      let buyerId = buyer.id;
+      if (!buyerId && activeDeal?.id) {
+        try {
+          const br = await fetch('/api/buyers', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dealId: activeDeal.id, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
+          });
+          const bd = await br.json();
+          buyerId = bd.buyer?.id;
+          if (buyerId) setBuyers(prev => prev.map((b, idx) => idx === buyerIndex ? { ...b, id: buyerId } : b));
+        } catch { /* best effort */ }
+      }
+      if (buyerId) {
         const actionMap: Record<string, string> = {
           teaser: 'teaser_sent', cim: 'cim_sent', nda: 'nda_sent',
           thankyou: 'thankyou_sent', followup: 'followup_sent',
@@ -690,11 +783,15 @@ export default function Home() {
         const updates: Promise<unknown>[] = [
           fetch('/api/activity', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dealId, buyerId: buyer.id, action: actionMap[emailType] ?? `${emailType}_sent`, details: buyer.email }),
+            body: JSON.stringify({ dealId, buyerId, action: actionMap[emailType] ?? `${emailType}_sent`, details: buyer.email }),
           }),
         ];
+        if (emailType === 'teaser') {
+          updates.push(fetch(`/api/buyers/${buyerId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) }));
+          setBuyers(prev => prev.map((b, idx) => idx === buyerIndex ? { ...b, teaserStatus: 'sent' as const } : b));
+        }
         if (emailType === 'cim') {
-          updates.push(fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cimStatus: 'sent' }) }));
+          updates.push(fetch(`/api/buyers/${buyerId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cimStatus: 'sent' }) }));
           setBuyers(prev => prev.map((b, idx) => idx === buyerIndex ? { ...b, cimStatus: 'sent' as const } : b));
         }
         await Promise.all(updates);
@@ -742,6 +839,7 @@ export default function Home() {
     setComposeBody,
     setComposeExtraFile,
     onSendCompose: sendCompose,
+    onSaveDraft: saveDraft,
     resendingAll,
     onResendTeaserAll: resendTeaserAll,
     redlineConfirmSending,
@@ -882,7 +980,7 @@ export default function Home() {
           {steps.map((s, i) => {
             const active = i === step;
             return (
-              <div key={i} onClick={() => setStep(i)} style={{
+              <div key={i} onClick={() => handleStepClick(i)} style={{
                 flex: 1, textAlign: 'center',
                 padding: active ? '16px 6px 13px' : '10px 6px 13px',
                 cursor: 'pointer', fontSize: 12, fontWeight: active ? 700 : 500,
@@ -1047,25 +1145,24 @@ export default function Home() {
           {/* Step 1 — Add Buyers */}
           {step === 1 && (() => {
             const addSelected = () => {
-              const toAdd = crmContacts
-                .filter(c => crmSelected.has(c.email) && c.email)
-                .filter(c => !buyers.some(b => b.email === c.email))
+              const toAdd = Array.from(crmSelected.values())
+                .filter(c => c.email && !buyers.some(b => b.email === c.email))
                 .map(c => ({ name: c.name, email: c.email, company: c.company, teaserStatus: 'pending' as const, ndaStatus: 'none' as const, cimStatus: 'none' as const, zohoRecordId: c.id, zohoModule: c.module }));
               setBuyers(prev => [...prev, ...toAdd]);
-              setCrmSelected(new Set());
+              setCrmSelected(new Map());
             };
             const handleCrmSearch = (val: string) => {
               setCrmSearch(val);
               if (crmDebounceRef.current) clearTimeout(crmDebounceRef.current);
               crmDebounceRef.current = setTimeout(() => loadCrmContacts(1, val, false), 400);
             };
-            const toggleSelect = (email: string) => {
-              setCrmSelected(prev => { const next = new Set(prev); next.has(email) ? next.delete(email) : next.add(email); return next; });
+            const toggleSelect = (contact: CrmContact) => {
+              setCrmSelected(prev => { const next = new Map(prev); next.has(contact.email) ? next.delete(contact.email) : next.set(contact.email, contact); return next; });
             };
             const switchSource = (src: 'crm' | 'campaign' | 'import') => {
               setBuyerSource(src);
               setCrmContacts([]);
-              setCrmSelected(new Set());
+              setCrmSelected(new Map());
               setCrmHasMore(false);
               setSelectedCampaignKey('');
               if (src === 'crm') {
@@ -1179,11 +1276,11 @@ export default function Home() {
                       {crmLoading && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>Loading…</div>}
                       {!crmLoading && crmContacts.length === 0 && <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: 13, color: COLORS.muted }}>No contacts found</div>}
                       {!crmLoading && crmContacts.map(c => {
-                        const selected = crmSelected.has(c.email);
+                        const selected = crmSelected.has(c.email ?? '');
                         const already = buyers.some(b => b.email === c.email);
                         return (
                           <div key={c.id}
-                            onClick={() => !already && toggleSelect(c.email)}
+                            onClick={() => !already && toggleSelect(c)}
                             style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: '1px solid #f8fafc', background: selected ? '#eff6ff' : '#fff', cursor: already ? 'not-allowed' : 'pointer', opacity: already ? 0.5 : 1 }}>
                             <input type="checkbox" checked={selected} readOnly disabled={already} style={{ width: 15, height: 15, accentColor: COLORS.accent, flexShrink: 0 }} />
                             <div style={{ width: 30, height: 30, borderRadius: 7, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
@@ -1302,8 +1399,11 @@ export default function Home() {
                         {b.company && <span style={{ color: COLORS.muted, marginLeft: 6 }}>{b.company}</span>}
                         <div style={{ fontSize: 11, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{b.email}</div>
                       </div>
-                      <button onClick={e => { e.stopPropagation(); openCompose('teaser', i); }}
-                        style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.muted, flexShrink: 0 }}>Edit &amp; Send</button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        {draftTemplates[b.email] && <span style={{ fontSize: 9, fontWeight: 700, color: '#7c3aed', background: '#ede9fe', border: '1px solid #c4b5fd', borderRadius: 4, padding: '1px 4px', letterSpacing: 0.3 }}>EDITED</span>}
+                        <button onClick={e => { e.stopPropagation(); openCompose('teaser', i, true); }}
+                          style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.muted }}>Edit</button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1360,6 +1460,7 @@ export default function Home() {
                                   onResend={openResend} onCompose={openCompose} onOpenRedlineModal={openRedlineModal}
                                   onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
                                   onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
+                                  onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
                                 />
                               </div>
                             ))
@@ -1410,6 +1511,7 @@ export default function Home() {
                                   onResend={openResend} onCompose={openCompose} onOpenRedlineModal={openRedlineModal}
                                   onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
                                   onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
+                                  onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
                                   hideEmailActions
                                 />
                               </div>

@@ -117,6 +117,8 @@ export async function GET(req: NextRequest) {
 
     const accessToken = await getZohoAccessToken();
 
+    const batchId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const insertActivity = db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)');
     const seenCheck   = db.prepare('SELECT id, has_attachment, classified_status FROM email_events WHERE zoho_message_id = ?');
     const insertEvent = db.prepare(`
       INSERT OR IGNORE INTO email_events
@@ -130,6 +132,7 @@ export async function GET(req: NextRequest) {
     // declined can override redlined (buyer rejected after failed negotiation) but not signed.
     const REPLY_RANK: Record<string, number> = { signed: 3, redlined: 2, declined: 2 };
     const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
+    const setHasNewReply = db.prepare('UPDATE buyers SET has_new_reply = ? WHERE id = ?');
     const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");
 
     // Process all buyers in parallel — each buyer's Zoho fetches are independent.
@@ -228,8 +231,13 @@ export async function GET(req: NextRequest) {
             const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
             if (shouldUpdate) {
               setReplyType.run(classifiedReplyType, buyer.id);
+              setHasNewReply.run(0, buyer.id);
               buyer.reply_type = classifiedReplyType;
+              insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '' }));
             }
+          } else if (buyer.reply_type) {
+            // Low-signal email for an already-classified buyer — flag it for attention
+            setHasNewReply.run(1, buyer.id);
           }
 
           // Escalate nda_status if the classification warrants it
@@ -253,6 +261,8 @@ export async function GET(req: NextRequest) {
 
     const totalSynced = buyerResults.reduce((s, r) => s + r.synced, 0);
     const totalUpdated = buyerResults.reduce((s, r) => s + r.updated, 0);
+
+    insertActivity.run(dealId, null, 'sync_completed', JSON.stringify({ batchId, updated: totalUpdated, synced: totalSynced }));
 
     return NextResponse.json({ synced: totalSynced, updated: totalUpdated, dealId });
 

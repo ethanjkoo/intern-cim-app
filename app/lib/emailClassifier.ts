@@ -1,4 +1,4 @@
-export type EmailStatus = 'nda_signed' | 'redlined' | 'declined' | 'replied' | 'no_response';
+export type EmailStatus = 'nda_signed' | 'redlined' | 'declined' | 'replied' | 'no_response' | 'safebox';
 
 // ---------------------------------------------------------------------------
 // Scoring dictionaries
@@ -13,13 +13,6 @@ type ScoringRule = [RegExp, number];
 // words (e.g. bare "pass" = 3, bare "changes" = 2) from triggering a classification
 // when they appear in innocent context such as "passing to legal" or "any changes?".
 const MIN_SCORE = 5;
-
-// Hard-signal patterns bypass MIN_SCORE entirely — a single match guarantees that
-// classification regardless of what else is in the email or how nda_signed scores.
-const HARD_SIGNALS: [RegExp, EmailStatus][] = [
-  [/\bred[\s-]?line(?:s|d|ing)?\b/i, 'redlined'],
-  [/\bmark[\s-]?up[s]?\b/i, 'redlined'],
-];
 
 const NDA_SIGNED_RULES: ScoringRule[] = [
   // Strongest signals — unambiguous completion language
@@ -37,7 +30,7 @@ const NDA_SIGNED_RULES: ScoringRule[] = [
 
   // Moderate signals — could appear in other contexts
   [/\bexecuted\b/i, 4],
-  [/\bsigned\b/i, 3],
+  [/(?<!not\s+|haven'?t\s+)signed\b/i, 3],
   [/\bcompleted\b/i, 2],
   [/\benclosed\b/i, 2],
 ];
@@ -45,12 +38,14 @@ const NDA_SIGNED_RULES: ScoringRule[] = [
 const REDLINED_RULES: ScoringRule[] = [
   // Strongest signals — explicit redlining terminology
   // One combined pattern covers all inflected forms — avoids triple-counting.
-  // (Also registered as a HARD_SIGNAL — any match guarantees 'redlined'.)
-  [HARD_SIGNALS[0][0], 12],
+  [/\bred[\s-]?line(?:s|d|ing)?\b/i, 12],
+  // Submission phrases: "attached redlines", "here are the redlines", "returning our redlines", etc.
+  // These unambiguously indicate the sender is returning a marked-up document, not signing it.
+  [/\b(?:attached|here\s+(?:is|are)(?:\s+the)?|returning|sending)\s+(?:the\s+|our\s+)?redlines?\b/i, 10],
   [/\btracked?\s+changes?\b/i, 9],
   [/\bstrike[\s-]?(?:through|out)s?\b/i, 9],
   [/\bour\s+(?:comments|edits|revisions|markup|changes)\b/i, 8],
-  [/\bmark[\s-]?up[s]?\b/i, 8],
+  [/\bmark[\s-]?up[s]?\b/i, 12],
   [/\bblack[\s-]?line[s]?\b/i, 8],
 
   // Strong signals
@@ -102,7 +97,7 @@ const DECLINED_RULES: ScoringRule[] = [
   // Moderate signals — weaker standalone, but add weight with others
   [/\bdeclined?\b/i, 4],
   [/\bnot\s+for\s+us\b/i, 5],
-  [/\bpass(?:ing)?\b/i, 3],
+  [/\bpass(?:ing)?(?!\s+(?:along|to|it\s+on|through))\b/i, 3],
 ];
 
 // ---------------------------------------------------------------------------
@@ -119,6 +114,10 @@ function stripQuotedReplies(text: string): string {
   // Outlook: separator line of 5+ dashes or underscores (with optional label)
   const outlookIdx = text.search(/^[-_]{5,}(?:\s*(?:original|forwarded)\s+message\s*)?[-_]*\s*$/im);
   if (outlookIdx !== -1) text = text.slice(0, outlookIdx);
+
+  // Modern Outlook: "From: Name <email>" reply header without a separator line
+  const fallbackOutlookIdx = text.search(/^\s*from:\s+/im);
+  if (fallbackOutlookIdx !== -1) text = text.slice(0, fallbackOutlookIdx);
 
   // Remove lines that are purely quoted ("> text" style)
   text = text
@@ -139,8 +138,18 @@ function stripQuotedReplies(text: string): string {
 // left the tags in place. Block-level closing tags become newlines; all other
 // tags are removed. Common HTML entities are decoded before tag removal so
 // &lt; / &gt; don't bloat the "On … wrote:" line length.
-function stripTagsPreserveLines(text: string): string {
-  return text
+function stripTags(text: string, stripBlockquotes: boolean): string {
+  let t = text;
+  if (stripBlockquotes) {
+    // Remove blockquote content (nested-safe) — HTML email clients wrap the
+    // quoted original message in <blockquote> tags.
+    let prev: string;
+    do {
+      prev = t;
+      t = t.replace(/<blockquote[^>]*>[\s\S]*?<\/blockquote>/gi, '');
+    } while (t !== prev);
+  }
+  return t
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
     .replace(/&quot;/gi, '"').replace(/&#39;/g, "'")
     .replace(/<br\s*\/?>/gi, '\n')
@@ -149,10 +158,10 @@ function stripTagsPreserveLines(text: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
-function cleanInput(subject: string, body: string): string {
-  // Pre-strip HTML tags while keeping newlines so stripQuotedReplies can match
-  // the "On … wrote:" header even when Gmail wraps the address in an <a> tag.
-  const detagged = stripTagsPreserveLines(`${subject}\n${body}`);
+// stripBlockquotes=true  → fresh reply text only (default)
+// stripBlockquotes=false → full thread including quoted original email
+function cleanInput(subject: string, body: string, stripBlockquotes = true): string {
+  const detagged = stripTags(`${subject}\n${body}`, stripBlockquotes);
   const stripped = stripQuotedReplies(detagged);
   return stripped.replace(/\s+/g, ' ').toLowerCase().trim();
 }
@@ -205,29 +214,42 @@ function classifyCore(subject: string, body: string): ClassifyDebugResult | null
     }
   }
 
-  const best = (Object.entries(scores) as [keyof typeof scores, number][])
-    .reduce((a, b) => (b[1] > a[1] ? b : a));
-
-  // Hard-signal check — any match short-circuits scoring entirely.
-  const hardSignal = HARD_SIGNALS.find(([pattern]) => pattern.test(cleanedText));
+  const ranked = (Object.entries(scores) as [keyof typeof scores, number][])
+    .sort((a, b) => b[1] - a[1]);
+  const [first, second] = ranked;
 
   let result: EmailStatus;
-  if (hardSignal) {
-    result = hardSignal[1];
-  } else if (best[1] < MIN_SCORE) {
+  if (first[1] < MIN_SCORE) {
     result = 'replied';
-  } else if (scores.redlined >= MIN_SCORE && scores.nda_signed >= MIN_SCORE) {
-    // When both fire without a hard signal, trust the higher score.
-    result = scores.redlined >= scores.nda_signed ? 'redlined' : 'nda_signed';
+  } else if (second[1] >= MIN_SCORE && first[1] - second[1] <= 2) {
+    // Top two categories both clear the threshold and are too close to call — route to manual review.
+    result = 'safebox';
   } else {
-    result = best[0];
+    result = first[0];
   }
 
   return { cleanedText, scores, result, firingRules };
 }
 
 export function classifyEmail(subject: string, body: string): EmailStatus {
-  return classifyCore(subject, body)?.result ?? 'no_response';
+  // Pass 1: fresh reply text only (blockquotes stripped).
+  // A clear declined/redlined/safebox result here means the buyer's own words
+  // gave a strong signal — trust it and stop. This prevents NDA language in
+  // our quoted outbound email from overriding an explicit "we're passing" reply.
+  const fresh = classifyCore(subject, body);
+  if (fresh && fresh.result !== 'replied') return fresh.result;
+
+  // Pass 2: no fresh signal — scan the full thread (including quoted original
+  // email) but only promote to nda_signed. Buyers returning a signed NDA often
+  // write minimal text ("please find attached") and rely on our NDA language
+  // from the original email being present in the thread.
+  const fullText = cleanInput(subject, body, false);
+  const ndaScore = NDA_SIGNED_RULES.reduce((s, [p, w]) => p.test(fullText) ? s + w : s, 0);
+  const redlinedScore = REDLINED_RULES.reduce((s, [p, w]) => p.test(fullText) ? s + w : s, 0);
+  const declinedScore = DECLINED_RULES.reduce((s, [p, w]) => p.test(fullText) ? s + w : s, 0);
+  if (ndaScore >= MIN_SCORE && ndaScore > redlinedScore && ndaScore > declinedScore) return 'nda_signed';
+
+  return fresh?.result ?? 'no_response';
 }
 
 export function classifyEmailDebug(subject: string, body: string): ClassifyDebugResult {
@@ -271,7 +293,7 @@ const AUTO_REPLY_BODY_PATTERNS: RegExp[] = [
 
 export function isAutoReply(subject: string, body: string): boolean {
   if (AUTO_REPLY_SUBJECT_PATTERNS.some(p => p.test(subject))) return true;
-  const cleanBody = stripTagsPreserveLines(body);
+  const cleanBody = stripTags(body, false);
   return AUTO_REPLY_BODY_PATTERNS.some(p => p.test(cleanBody));
 }
 
@@ -283,7 +305,7 @@ export function subjectMatchesDeal(subject: string, dealName: string): boolean {
   // Require the deal name to be followed by a non-word character or end of string
   // so "More Testing" doesn't match "More Testing For Other Stuff".
   const escaped = dealName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(escaped + '(?![\\w])', 'i').test(subject);
+  return new RegExp('\\b' + escaped + '\\b', 'i').test(subject);
 }
 
 export type { ScoringRule };

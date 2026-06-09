@@ -15,6 +15,7 @@ export type Buyer = {
   lastReplyHasAttachment?: boolean;
   replyType?: 'signed' | 'redlined' | 'declined' | '';
   pinned?: boolean;
+  hasNewReply?: boolean;
 };
 
 export type CrmContact = {
@@ -46,11 +47,12 @@ export type NdaBucket = 'noReply' | 'signed' | 'cimSent' | 'redlined' | 'decline
 export type Modal =
   | { type: 'deal_mode_select' }
   | { type: 'email_preview'; emailType: 'teaser' | 'nda' | 'cim' | 'thankyou' | 'redline_accept' | 'redline_decline'; buyerIndex?: number }
-  | { type: 'compose'; emailType: keyof Templates; buyerIndex: number; fresh?: boolean }
+  | { type: 'compose'; emailType: keyof Templates; buyerIndex: number; fresh?: boolean; editOnly?: boolean }
   | { type: 'send_confirm'; count: number }
   | { type: 'send_success'; count: number }
   | { type: 'send_error' }
   | { type: 'email_templates' }
   | { type: 'redline_confirm'; buyerIndex: number; decision: 'accept' | 'decline' }
   | { type: 'resend_all_confirm' }
+  | { type: 'email_chain'; buyerIndex: number }
   | null;

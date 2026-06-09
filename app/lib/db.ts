@@ -102,6 +102,7 @@ function initializeSchema(db: Database.Database) {
   try { db.exec("ALTER TABLE buyers ADD COLUMN last_email_sync TEXT DEFAULT ''"); } catch {}
   try { db.exec("ALTER TABLE buyers ADD COLUMN last_reply_at TEXT DEFAULT ''"); } catch {}
   try { db.exec("ALTER TABLE buyers ADD COLUMN reply_type TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE buyers ADD COLUMN has_new_reply INTEGER DEFAULT 0"); } catch {}
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS email_quota (
@@ -130,6 +131,8 @@ function initializeSchema(db: Database.Database) {
 
   // Safe column migration for email_events (for installs before has_attachment was added)
   try { db.exec('ALTER TABLE email_events ADD COLUMN has_attachment INTEGER DEFAULT 0'); } catch {}
+  try { db.exec("ALTER TABLE email_events ADD COLUMN from_email TEXT DEFAULT ''"); } catch {}
+  try { db.exec("ALTER TABLE email_events ADD COLUMN body TEXT DEFAULT ''"); } catch {}
 }
 
 const DAILY_QUOTA = 100;

@@ -16,6 +16,7 @@ export function mapBuyer(b: Record<string, unknown>): Buyer {
     lastReplyHasAttachment: !!(b.last_reply_has_attachment as number),
     replyType: ((b.reply_type as string) || '') as Buyer['replyType'],
     pinned: !!(b.pinned as number),
+    hasNewReply: !!(b.has_new_reply as number),
   };
 }
 

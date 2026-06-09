@@ -4,6 +4,7 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { TemplatesProvider } from './context/TemplatesContext';
 import { validateSession, seedAdminUser } from './lib/auth';
+import Sidebar from './components/Sidebar';
 import "./globals.css";
 
 const geistSans = Geist({
@@ -49,7 +50,14 @@ export default async function RootLayout({
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
         <TemplatesProvider>
-          {children}
+          {isPublicPath ? children : (
+            <>
+              <Sidebar />
+              <div style={{ marginLeft: 224 }}>
+                {children}
+              </div>
+            </>
+          )}
         </TemplatesProvider>
       </body>
     </html>

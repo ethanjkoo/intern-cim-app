@@ -146,8 +146,8 @@ export async function GET(req: NextRequest) {
     const seenCheck   = db.prepare('SELECT id, has_attachment, classified_status FROM email_events WHERE zoho_message_id = ?');
     const insertEvent = db.prepare(`
       INSERT OR IGNORE INTO email_events
-        (zoho_message_id, deal_id, buyer_id, direction, classified_status, subject, received_at, has_attachment, from_email)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (zoho_message_id, deal_id, buyer_id, direction, classified_status, subject, received_at, has_attachment, from_email, body)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const fixAttachment  = db.prepare('UPDATE email_events SET has_attachment = 1 WHERE zoho_message_id = ?');
     const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
@@ -240,7 +240,7 @@ export async function GET(req: NextRequest) {
 
         const syncTx = db.transaction(() => {
           // Always log the email event regardless of pin state.
-          insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0, email.from?.email ?? '');
+          insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0, email.from?.email ?? '', body);
 
           // Pinned buyers are manually classified — skip all field updates so
           // sync can never overwrite a manual placement.
@@ -250,20 +250,22 @@ export async function GET(req: NextRequest) {
           updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
 
           // Update reply_type — never downgrade to declined, but signed↔redlined is bidirectional
+          let bucketMoved = false;
           if (classifiedReplyType) {
             const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
             const newRank = REPLY_RANK[classifiedReplyType] ?? 0;
             const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
             if (shouldUpdate) {
               setReplyType.run(classifiedReplyType, buyer.id);
-              setHasNewReply.run(0, buyer.id);
               buyer.reply_type = classifiedReplyType;
+              bucketMoved = true;
               insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '' }));
             }
-          } else if (buyer.reply_type) {
-            // Low-signal email for an already-classified buyer — flag it for attention
-            setHasNewReply.run(1, buyer.id);
           }
+
+          // Show a "Reply" tag on the card only when a reply arrives but the
+          // buyer doesn't move buckets. Auto-replies are excluded.
+          if (!autoReply && !bucketMoved) setHasNewReply.run(1, buyer.id);
 
           // Escalate nda_status if the classification warrants it
           const newStatus = higherStatus(status, buyer.nda_status);
@@ -353,7 +355,7 @@ export async function GET(req: NextRequest) {
               insertEvent.run(
                 email.message_id, dealId, buyer.id, 'in', status,
                 email.subject, receivedAt, hasAttachment ? 1 : 0,
-                email.from?.email ?? contact.email,
+                email.from?.email ?? contact.email, body,
               );
 
               if (buyer.pinned) return;

@@ -4,7 +4,6 @@ import { useTemplates } from './context/TemplatesContext';
 import { COLORS } from './lib/colors';
 import { mapBuyer, sendViaZoho } from './lib/clientApi';
 import Spinner from './components/Spinner';
-import Navbar from './components/Navbar';
 import BuyerCard, { ColHeader, NdaEmpty } from './components/BuyerCard';
 import ModalOverlay, { type ModalCtx } from './components/ModalOverlay';
 import type { Buyer, Deal, CrmContact, NdaBucket, Modal } from './types';
@@ -115,6 +114,10 @@ export default function Home() {
   useEffect(() => {
     loadDeals();
     fetch('/zoho').then(r => r.json()).then(d => { setZohoConnected(d.connected ?? false); setQuotaToday(d.quotaToday ?? 0); }).catch(() => {});
+    if (new URLSearchParams(window.location.search).get('new') === 'true') {
+      window.history.replaceState({}, '', '/');
+      setModal({ type: 'deal_mode_select' });
+    }
     return () => { if (toastTimer.current) clearTimeout(toastTimer.current); };
   }, []);
 
@@ -445,7 +448,7 @@ export default function Home() {
     await loadDeals();
   };
 
-  const moveBuyer = async (buyerId: number, target: NdaBucket) => {
+  const moveBuyer = async (buyerId: number, target: NdaBucket, pin = true) => {
     const buyer = buyers.find(b => b.id === buyerId);
     if (!buyer) return;
     const prevBucket: string = buyer.replyType
@@ -457,7 +460,7 @@ export default function Home() {
       target === 'redlined' ? 'redlined' :
       target === 'declined' ? 'declined' : '';
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const body: Record<string, unknown> = { replyType, pinned: 1 };
+    const body: Record<string, unknown> = { replyType, pinned: pin ? 1 : 0 };
     if (target === 'cimSent') body.cimStatus = 'sent';
     else if (target === 'signed') body.cimStatus = 'none';
     if (target === 'noReply') body.lastReplyAt = '';
@@ -481,7 +484,7 @@ export default function Home() {
         replyType: replyType as Buyer['replyType'],
         cimStatus: target === 'cimSent' ? 'sent' : target === 'signed' ? 'none' : b.cimStatus,
         lastReplyAt: target === 'noReply' ? '' : (target === 'safebox' && !b.lastReplyAt ? now : b.lastReplyAt),
-        pinned: true,
+        pinned: pin,
       };
     }));
     setMovingBuyer(null);
@@ -688,6 +691,7 @@ export default function Home() {
       if (data.success) {
         setRedlineFile(null);
         showToast(`Redlines ${decision === 'accept' ? 'accepted' : 'declined'} — reply sent to ${buyer.name}`, true);
+        if (decision === 'accept' && buyer.id) moveBuyer(buyer.id, 'signed', false);
       } else {
         showToast(data.error || 'Failed to send reply', false);
       }
@@ -703,6 +707,10 @@ export default function Home() {
       .replaceAll('[Buyer Name]', bName || '[Buyer Name]')
       .replaceAll('[Signature]', company.signature);
     return { subject: replace(t.subject), body: replace(t.body) };
+  };
+
+  const openEmailChain = (buyerIndex: number) => {
+    setModal({ type: 'email_chain', buyerIndex });
   };
 
   const openRedlineModal = (buyerIndex: number, decision: 'accept' | 'decline') => {
@@ -864,15 +872,14 @@ export default function Home() {
     const totalCims = deals.reduce((a, d) => a + d.buyers.filter(b => b.cimStatus === 'sent').length, 0);
 
     return (
-      <main style={{ minHeight: '100vh', background: COLORS.bg, fontFamily: "var(--font-plus-jakarta-sans), 'Plus Jakarta Sans', sans-serif" }}>
-        <Navbar view={view} dealName={dealName} onNewDeal={openNewDeal} onBackToDashboard={() => setView('dashboard')} />
+      <main style={{ minHeight: '100vh', background: COLORS.bg }}>
         <ModalOverlay ctx={modalCtx} />
 
         <div style={{ maxWidth: 1100, margin: '0 auto', padding: '2rem 1.5rem' }}>
 
           <div style={{ marginBottom: '2rem' }}>
-            <h1 style={{ fontSize: 34, fontWeight: 800, margin: '0 0 6px', letterSpacing: -2, lineHeight: 1.05, background: 'linear-gradient(135deg, #0a1f3d 0%, #2563eb 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>Deal Dashboard</h1>
-            <p style={{ fontSize: 13, color: COLORS.muted, margin: 0, fontWeight: 500 }}>Manage all active CIM pipelines · {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
+            <h1 style={{ fontSize: 30, fontWeight: 700, margin: '0 0 6px', color: '#0a1f3d' }}>Deal Dashboard</h1>
+            <p style={{ fontSize: 13, color: COLORS.muted, margin: 0, fontWeight: 500 }}> {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: '2rem' }}>
@@ -895,38 +902,48 @@ export default function Home() {
             {deals.map(deal => {
               const cfg = stageConfig[deal.stage];
               const cimsSent = deal.buyers.filter(b => b.cimStatus === 'sent').length;
+              const hasMedia = !!(deal.emoji || deal.logo);
               return (
-                <div key={deal.id} className="deal-card" style={{ background: COLORS.white, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: '1.25rem', cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.05)', position: 'relative', overflow: 'hidden' }}>
-                  <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: deal.color || cfg.color, borderRadius: '14px 14px 0 0', opacity: 0.7 }} />
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, marginTop: 4 }}>
-                    <div style={{ width: 42, height: 42, borderRadius: 10, background: deal.logo ? '#fff' : deal.emoji ? '#f1f5f9' : cfg.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flexShrink: 0, overflow: 'hidden', border: deal.logo ? `1px solid ${COLORS.border}` : 'none' }}>
-                      {deal.logo
-                        ? <img src={deal.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        : deal.emoji || deal.name[0]}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.navy, lineHeight: 1.2 }}>{deal.name}</div>
+                <div key={deal.id} className="deal-card" style={{ background: COLORS.white, border: `1px solid ${COLORS.border}`, borderRadius: 14, cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,0.05)', position: 'relative', overflow: 'hidden', display: 'flex' }}>
+
+                  <div style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: 4, background: deal.color || cfg.color, borderRadius: '14px 0 0 14px', opacity: 0.85 }} />
+
+                  {/* Left content panel */}
+                  <div style={{ flex: 1, padding: '14px', background: 'linear-gradient(to right, #ffffff 0%, #f8fafc 40%, #e2e8f0 100%)', minWidth: 0 }}>
+
+                    <div style={{ marginBottom: 10 }}>
+                      <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.navy, lineHeight: 1.2, fontFamily: "var(--font-geist-sans), sans-serif" }}>{deal.name}</div>
                       <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>{deal.createdAt} · {deal.buyers.length} buyers</div>
                     </div>
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+                      {deal.buyers.length === 0 && <span style={{ fontSize: 11, color: COLORS.muted }}>No buyers added yet</span>}
+                      {cimsSent > 0 && <span style={{ fontSize: 11, background: '#ede9fe', color: '#5b21b6', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>{cimsSent} CIM sent</span>}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button onClick={() => openExistingDeal(deal)} className="deal-open-btn" style={{ flex: 1, fontSize: 12, padding: '8px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${COLORS.navy}`, background: 'transparent', color: COLORS.navy, fontWeight: 600, transition: 'all 0.15s ease' }}>
+                        Open Deal
+                      </button>
+                      <button onClick={e => { e.stopPropagation(); deleteDeal(deal.id); }} className="deal-delete-btn" style={{ fontSize: 12, padding: '8px 12px', borderRadius: 8, cursor: 'pointer', border: '1px solid #fecaca', background: 'transparent', color: '#dc2626', transition: 'all 0.15s ease' }}>
+                        ✕
+                      </button>
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-                    {deal.buyers.length === 0 && <span style={{ fontSize: 11, color: COLORS.muted }}>No buyers added yet</span>}
-                    {cimsSent > 0 && <span style={{ fontSize: 11, background: '#ede9fe', color: '#5b21b6', padding: '3px 8px', borderRadius: 20, fontWeight: 600 }}>{cimsSent} CIM sent</span>}
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button onClick={() => openExistingDeal(deal)} className="deal-open-btn" style={{ flex: 1, fontSize: 12, padding: '8px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${COLORS.navy}`, background: 'transparent', color: COLORS.navy, fontWeight: 600, transition: 'all 0.15s ease' }}>
-                      Open Deal
-                    </button>
-                    <button onClick={e => { e.stopPropagation(); deleteDeal(deal.id); }} className="deal-delete-btn" style={{ fontSize: 12, padding: '8px 12px', borderRadius: 8, cursor: 'pointer', border: '1px solid #fecaca', background: 'transparent', color: '#dc2626', transition: 'all 0.15s ease' }}>
-                      ✕
-                    </button>
-                  </div>
+
+                  {/* Right media panel */}
+                  {hasMedia && (
+                    <div style={{ width: 90, flexShrink: 0, background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', paddingLeft: 20 }}>
+                      {deal.logo
+                        ? <img src={deal.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        : <span className="deal-emoji" style={{ fontSize: 130, lineHeight: 1, userSelect: 'none', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.15))' }}>{deal.emoji}</span>
+                      }
+                    </div>
+                  )}
                 </div>
               );
             })}
 
             <div onClick={openNewDeal} className="new-deal-card" style={{ background: COLORS.white, border: '2px dashed #cbd5e1', borderRadius: 14, padding: '1.25rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 180, gap: 10 }}>
-              <div className="new-deal-icon" style={{ width: 44, height: 44, borderRadius: 10, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, transition: 'all 0.2s' }}>+</div>
+              <div className="new-deal-icon" style={{ width: 44, height: 44, borderRadius: 10, background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, transition: 'all 0.2s' }}>+</div>
               <div className="new-deal-label" style={{ fontSize: 13, fontWeight: 600, color: COLORS.muted }}>New Deal</div>
               <div style={{ fontSize: 11, color: COLORS.muted, textAlign: 'center', lineHeight: 1.5 }}>Start a new CIM pipeline</div>
             </div>
@@ -938,6 +955,8 @@ export default function Home() {
           * { box-sizing: border-box; }
           body { margin: 0; }
           @keyframes spin { to { transform: rotate(360deg); } }
+          .deal-emoji { transition: transform 0.2s ease; display: inline-block; }
+          .deal-card:hover .deal-emoji { transform: translateX(-6px); }
         `}</style>
       </main>
     );
@@ -945,14 +964,19 @@ export default function Home() {
 
   // ── DEAL VIEW ──
   return (
-    <main style={{ minHeight: '100vh', background: COLORS.bg, fontFamily: "var(--font-plus-jakarta-sans), 'Plus Jakarta Sans', sans-serif" }}>
-      <Navbar view={view} dealName={dealName} onNewDeal={openNewDeal} onBackToDashboard={() => { setView('dashboard'); loadDeals(); }} />
+    <main style={{ minHeight: '100vh', background: COLORS.bg }}>
       <ModalOverlay ctx={modalCtx} />
       <div style={{ maxWidth: 1400, margin: '0 auto', padding: '2rem 1.5rem' }}>
+        <button
+          onClick={() => { setView('dashboard'); loadDeals(); }}
+          style={{ background: 'none', border: 'none', padding: 0, marginBottom: 16, fontSize: 12, color: '#6b7280', cursor: 'pointer', fontWeight: 500, display: 'flex', alignItems: 'center', gap: 4 }}
+        >
+          ← Dashboard
+        </button>
 
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.25rem', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h1 style={{ fontSize: 30, fontWeight: 800, margin: '0 0 10px', letterSpacing: -1.5, lineHeight: 1.05, background: 'linear-gradient(135deg, #0a1f3d 0%, #2563eb 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>{dealName || 'New Deal'}</h1>
+            <h1 style={{ fontSize: 30, fontWeight: 700, margin: '0 0 10px', color: '#0a1f3d' }}>{dealName || 'New Deal'}</h1>
             {buyers.length > 0 && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {[
@@ -1029,7 +1053,7 @@ export default function Home() {
                   <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal icon</label>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     {(dealEmoji || dealLogo) && (
-                      <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#f1f5f9', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
+                      <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#e2e8f0', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
                         {dealLogo ? <img src={dealLogo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : dealEmoji}
                       </div>
                     )}
@@ -1115,7 +1139,7 @@ export default function Home() {
                   <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal icon</label>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     {(dealEmoji || dealLogo) && (
-                      <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#f1f5f9', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
+                      <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#e2e8f0', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
                         {dealLogo ? <img src={dealLogo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : dealEmoji}
                       </div>
                     )}
@@ -1458,6 +1482,7 @@ export default function Home() {
                                 <BuyerCard b={b} i={i} bg={col.cardBg} border={col.cardBorder} avatarBg={col.avatarBg} bucket={col.bucket}
                                   draggingBuyerId={draggingBuyerId} movingBuyer={movingBuyer} dragBuyerRef={dragBuyerRef}
                                   onResend={openResend} onCompose={openCompose} onOpenRedlineModal={openRedlineModal}
+                                  onViewEmailChain={openEmailChain}
                                   onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
                                   onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
                                   onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
@@ -1509,6 +1534,7 @@ export default function Home() {
                                 <BuyerCard b={b} i={i} bg={col.cardBg} border={col.cardBorder} avatarBg={col.avatarBg} bucket={col.bucket}
                                   draggingBuyerId={draggingBuyerId} movingBuyer={movingBuyer} dragBuyerRef={dragBuyerRef}
                                   onResend={openResend} onCompose={openCompose} onOpenRedlineModal={openRedlineModal}
+                                  onViewEmailChain={openEmailChain}
                                   onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
                                   onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
                                   onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
@@ -1691,7 +1717,7 @@ export default function Home() {
                     b.replyType === 'declined'            ? { dotColor: '#dc2626', label: 'Declined',           labelColor: '#991b1b', labelBg: '#fef2f2' } :
                     (b.lastReplyAt && !b.replyType)       ? { dotColor: '#ea580c', label: 'Safebox',            labelColor: '#c2410c', labelBg: '#fff7ed' } :
                     b.teaserStatus === 'sent'             ? { dotColor: '#d97706', label: 'Awaiting Reply',    labelColor: '#92400e', labelBg: '#fef3c7' } :
-                                                            { dotColor: COLORS.muted, label: 'Pending',            labelColor: COLORS.muted, labelBg: '#f1f5f9' };
+                                                            { dotColor: COLORS.muted, label: 'Pending',            labelColor: COLORS.muted, labelBg: '#e2e8f0' };
                   return (
                     <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: i < buyers.length - 1 ? `1px solid ${COLORS.border}` : 'none', background: COLORS.white }}>
                       <div style={{ width: 10, height: 10, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />

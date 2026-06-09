@@ -4,6 +4,8 @@ export const COLORS = {
   navyMid: '#1e3a6e',
   accent: '#2563eb',
   accentLight: '#3b82f6',
+  accentCyan: '#0891b2',
+  accentSky: '#38bdf8',
   gold: '#f59e0b',
   green: '#10b981',
   red: '#ef4444',

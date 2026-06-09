@@ -22,94 +22,79 @@ function formatLabel(dateStr: string): string {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const rawWeekStart = searchParams.get('weekStart');
+  const mode = searchParams.get('mode');
 
+  if (mode === 'overall') {
+    return getOverall();
+  }
+
+  const rawWeekStart = searchParams.get('weekStart');
   const weekStart = rawWeekStart ?? currentMonday();
-  const weekEnd   = addDays(weekStart, 7); // exclusive upper bound
+  const weekEnd   = addDays(weekStart, 7);
   const thisMon   = currentMonday();
   const hasNext   = weekStart < thisMon;
 
   const db = getDb();
 
-  // ── Aggregate stats across all deals ──────────────────────────────────────
-
   const { ndaSigned } = db.prepare(`
-    SELECT COUNT(DISTINCT buyer_id) AS ndaSigned
-    FROM email_events
-    WHERE classified_status = 'nda_signed'
-      AND received_at >= ? AND received_at < ?
+    SELECT COUNT(DISTINCT buyer_id) AS ndaSigned FROM email_events
+    WHERE classified_status = 'nda_signed' AND received_at >= ? AND received_at < ?
   `).get(weekStart, weekEnd) as { ndaSigned: number };
 
   const { declined } = db.prepare(`
-    SELECT COUNT(DISTINCT ee.buyer_id) AS declined
-    FROM email_events ee
+    SELECT COUNT(DISTINCT ee.buyer_id) AS declined FROM email_events ee
     JOIN buyers b ON b.id = ee.buyer_id
-    WHERE ee.classified_status = 'declined'
-      AND ee.received_at >= ? AND ee.received_at < ?
+    WHERE ee.classified_status = 'declined' AND ee.received_at >= ? AND ee.received_at < ?
       AND b.reply_type = 'declined'
   `).get(weekStart, weekEnd) as { declined: number };
 
   const { redlined } = db.prepare(`
-    SELECT COUNT(DISTINCT buyer_id) AS redlined
-    FROM email_events
-    WHERE classified_status = 'redlined'
-      AND received_at >= ? AND received_at < ?
+    SELECT COUNT(DISTINCT buyer_id) AS redlined FROM email_events
+    WHERE classified_status = 'redlined' AND received_at >= ? AND received_at < ?
   `).get(weekStart, weekEnd) as { redlined: number };
 
   const { noResponse } = db.prepare(`
-    SELECT COUNT(DISTINCT al.buyer_id) AS noResponse
-    FROM activity_log al
+    SELECT COUNT(DISTINCT al.buyer_id) AS noResponse FROM activity_log al
     JOIN buyers b ON b.id = al.buyer_id
-    WHERE al.action = 'teaser_sent'
-      AND al.created_at >= ? AND al.created_at < ?
+    WHERE al.action = 'teaser_sent' AND al.created_at >= ? AND al.created_at < ?
       AND (b.last_reply_at IS NULL OR b.last_reply_at = '')
       AND (b.reply_type IS NULL OR b.reply_type = '')
   `).get(weekStart, weekEnd) as { noResponse: number };
 
   const { emailsSent } = db.prepare(`
-    SELECT COALESCE(SUM(sent_count), 0) AS emailsSent
-    FROM email_quota
+    SELECT COALESCE(SUM(sent_count), 0) AS emailsSent FROM email_quota
     WHERE date >= ? AND date < ?
   `).get(weekStart, weekEnd) as { emailsSent: number };
 
   const { cimSent } = db.prepare(`
-    SELECT COUNT(*) AS cimSent
-    FROM activity_log
-    WHERE action = 'cim_sent'
-      AND created_at >= ? AND created_at < ?
+    SELECT COUNT(*) AS cimSent FROM activity_log
+    WHERE action = 'cim_sent' AND created_at >= ? AND created_at < ?
   `).get(weekStart, weekEnd) as { cimSent: number };
-
-  // ── Per-deal breakdown ────────────────────────────────────────────────────
 
   const deals = db.prepare('SELECT id, name FROM deals ORDER BY created_at DESC').all() as { id: number; name: string }[];
 
   const dealRows = deals.map(deal => {
     const { ndaSigned: ds } = db.prepare(`
-      SELECT COUNT(DISTINCT ee.buyer_id) AS ndaSigned
-      FROM email_events ee
+      SELECT COUNT(DISTINCT ee.buyer_id) AS ndaSigned FROM email_events ee
       WHERE ee.deal_id = ? AND ee.classified_status = 'nda_signed'
         AND ee.received_at >= ? AND ee.received_at < ?
     `).get(deal.id, weekStart, weekEnd) as { ndaSigned: number };
 
     const { declined: dd } = db.prepare(`
-      SELECT COUNT(DISTINCT ee.buyer_id) AS declined
-      FROM email_events ee
+      SELECT COUNT(DISTINCT ee.buyer_id) AS declined FROM email_events ee
       JOIN buyers b ON b.id = ee.buyer_id
       WHERE ee.deal_id = ? AND ee.classified_status = 'declined'
-        AND ee.received_at >= ? AND ee.received_at < ?
-        AND b.reply_type = 'declined'
+        AND ee.received_at >= ? AND ee.received_at < ? AND b.reply_type = 'declined'
     `).get(deal.id, weekStart, weekEnd) as { declined: number };
 
     const { redlined: dr } = db.prepare(`
-      SELECT COUNT(DISTINCT ee.buyer_id) AS redlined
-      FROM email_events ee
+      SELECT COUNT(DISTINCT ee.buyer_id) AS redlined FROM email_events ee
       WHERE ee.deal_id = ? AND ee.classified_status = 'redlined'
         AND ee.received_at >= ? AND ee.received_at < ?
     `).get(deal.id, weekStart, weekEnd) as { redlined: number };
 
     const { noResponse: dnr } = db.prepare(`
-      SELECT COUNT(DISTINCT al.buyer_id) AS noResponse
-      FROM activity_log al
+      SELECT COUNT(DISTINCT al.buyer_id) AS noResponse FROM activity_log al
       JOIN buyers b ON b.id = al.buyer_id
       WHERE al.deal_id = ? AND al.action = 'teaser_sent'
         AND al.created_at >= ? AND al.created_at < ?
@@ -118,17 +103,14 @@ export async function GET(req: NextRequest) {
     `).get(deal.id, weekStart, weekEnd) as { noResponse: number };
 
     const { emailsSent: des } = db.prepare(`
-      SELECT COUNT(*) AS emailsSent
-      FROM activity_log
+      SELECT COUNT(*) AS emailsSent FROM activity_log
       WHERE deal_id = ? AND action IN ('teaser_sent','teaser_resent','nda_sent','cim_sent','thankyou_sent','followup_sent')
         AND created_at >= ? AND created_at < ?
     `).get(deal.id, weekStart, weekEnd) as { emailsSent: number };
 
     const { cimSent: dcs } = db.prepare(`
-      SELECT COUNT(*) AS cimSent
-      FROM activity_log
-      WHERE deal_id = ? AND action = 'cim_sent'
-        AND created_at >= ? AND created_at < ?
+      SELECT COUNT(*) AS cimSent FROM activity_log
+      WHERE deal_id = ? AND action = 'cim_sent' AND created_at >= ? AND created_at < ?
     `).get(deal.id, weekStart, weekEnd) as { cimSent: number };
 
     return { id: deal.id, name: deal.name, ndaSigned: ds, declined: dd, redlined: dr, noResponse: dnr, emailsSent: des, cimSent: dcs };
@@ -136,11 +118,82 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     weekStart,
-    weekEnd: addDays(weekStart, 6), // inclusive end for display
+    weekEnd: addDays(weekStart, 6),
     weekStartLabel: formatLabel(weekStart),
     weekEndLabel:   formatLabel(addDays(weekStart, 6)),
     stats: { ndaSigned, declined, redlined, noResponse, emailsSent, cimSent },
     deals: dealRows,
     hasNext,
   });
+}
+
+function getOverall(): NextResponse {
+  const db = getDb();
+
+  const { ndaSigned } = db.prepare(`
+    SELECT COUNT(DISTINCT buyer_id) AS ndaSigned FROM email_events
+    WHERE classified_status = 'nda_signed'
+  `).get() as { ndaSigned: number };
+
+  const { declined } = db.prepare(`
+    SELECT COUNT(DISTINCT ee.buyer_id) AS declined FROM email_events ee
+    JOIN buyers b ON b.id = ee.buyer_id
+    WHERE ee.classified_status = 'declined' AND b.reply_type = 'declined'
+  `).get() as { declined: number };
+
+  const { redlined } = db.prepare(`
+    SELECT COUNT(DISTINCT buyer_id) AS redlined FROM email_events
+    WHERE classified_status = 'redlined'
+  `).get() as { redlined: number };
+
+  const { noResponse } = db.prepare(`
+    SELECT COUNT(*) AS noResponse FROM buyers
+    WHERE (reply_type IS NULL OR reply_type = '') AND teaser_status = 'sent'
+  `).get() as { noResponse: number };
+
+  const { emailsSent } = db.prepare(`
+    SELECT COALESCE(SUM(sent_count), 0) AS emailsSent FROM email_quota
+  `).get() as { emailsSent: number };
+
+  const { cimSent } = db.prepare(`
+    SELECT COUNT(*) AS cimSent FROM activity_log WHERE action = 'cim_sent'
+  `).get() as { cimSent: number };
+
+  const deals = db.prepare('SELECT id, name FROM deals ORDER BY created_at DESC').all() as { id: number; name: string }[];
+
+  const dealRows = deals.map(deal => {
+    const { ndaSigned: ds } = db.prepare(`
+      SELECT COUNT(DISTINCT buyer_id) AS ndaSigned FROM email_events
+      WHERE deal_id = ? AND classified_status = 'nda_signed'
+    `).get(deal.id) as { ndaSigned: number };
+
+    const { declined: dd } = db.prepare(`
+      SELECT COUNT(DISTINCT ee.buyer_id) AS declined FROM email_events ee
+      JOIN buyers b ON b.id = ee.buyer_id
+      WHERE ee.deal_id = ? AND ee.classified_status = 'declined' AND b.reply_type = 'declined'
+    `).get(deal.id) as { declined: number };
+
+    const { redlined: dr } = db.prepare(`
+      SELECT COUNT(DISTINCT buyer_id) AS redlined FROM email_events
+      WHERE deal_id = ? AND classified_status = 'redlined'
+    `).get(deal.id) as { redlined: number };
+
+    const { noResponse: dnr } = db.prepare(`
+      SELECT COUNT(*) AS noResponse FROM buyers
+      WHERE deal_id = ? AND (reply_type IS NULL OR reply_type = '') AND teaser_status = 'sent'
+    `).get(deal.id) as { noResponse: number };
+
+    const { emailsSent: des } = db.prepare(`
+      SELECT COUNT(*) AS emailsSent FROM activity_log
+      WHERE deal_id = ? AND action IN ('teaser_sent','teaser_resent','nda_sent','cim_sent','thankyou_sent','followup_sent')
+    `).get(deal.id) as { emailsSent: number };
+
+    const { cimSent: dcs } = db.prepare(`
+      SELECT COUNT(*) AS cimSent FROM activity_log WHERE deal_id = ? AND action = 'cim_sent'
+    `).get(deal.id) as { cimSent: number };
+
+    return { id: deal.id, name: deal.name, ndaSigned: ds, declined: dd, redlined: dr, noResponse: dnr, emailsSent: des, cimSent: dcs };
+  });
+
+  return NextResponse.json({ stats: { ndaSigned, declined, redlined, noResponse, emailsSent, cimSent }, deals: dealRows });
 }

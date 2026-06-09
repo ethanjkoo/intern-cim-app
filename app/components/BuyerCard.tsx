@@ -19,7 +19,7 @@ export function ColHeader({ text, count, color, bg, action }: {
   return (
     <div style={{ marginBottom: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: action ? 6 : 0 }}>
-        <div style={{ fontSize: 11, fontWeight: 700, color, background: bg, padding: '3px 9px', borderRadius: 20 }}>{text}</div>
+        <div style={{ fontSize: 10, fontWeight: 700, color, background: bg, padding: '2px 7px', borderRadius: 5, textTransform: 'uppercase', letterSpacing: '0.4px' }}>{text}</div>
         <div style={{ fontSize: 11, color: COLORS.muted }}>{count} buyer{count !== 1 ? 's' : ''}</div>
       </div>
       {action && <div>{action}</div>}
@@ -46,27 +46,30 @@ type BuyerCardProps = {
   onResend: (i: number) => void;
   onCompose: (emailType: keyof Templates, i: number) => void;
   onOpenRedlineModal: (i: number, decision: 'accept' | 'decline') => void;
+  onViewEmailChain: (i: number) => void;
   onMoveBuyer: (buyerId: number, target: NdaBucket) => void;
   onUnpinBuyer: (buyerId: number) => void;
   onSetMovingBuyer: (id: number | null) => void;
   onSetDraggingBuyerId: (id: number | null) => void;
   onSetDragOverBucket: (bucket: NdaBucket | null) => void;
+  onDismissNewReply?: () => void;
   hideEmailActions?: boolean;
 };
 
 export default function BuyerCard({
   b, i, bg, border, avatarBg, bucket,
   draggingBuyerId, movingBuyer, dragBuyerRef,
-  onResend, onCompose, onOpenRedlineModal,
+  onResend, onCompose, onOpenRedlineModal, onViewEmailChain,
   onMoveBuyer, onUnpinBuyer, onSetMovingBuyer,
   onSetDraggingBuyerId, onSetDragOverBucket,
+  onDismissNewReply,
   hideEmailActions,
 }: BuyerCardProps) {
   const btnBase: React.CSSProperties = { fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: 'pointer', border: 'none', fontWeight: 600, flex: 1 };
   const isThisDragging = draggingBuyerId === b.id;
 
   return (
-    <div style={{ background: bg, borderRadius: 12, border: `1px solid ${border}`, overflow: 'hidden', opacity: isThisDragging ? 0.4 : 1, transition: 'opacity 0.1s' }}>
+    <div style={{ background: bg, borderRadius: 12, border: isThisDragging ? '2px solid #2563eb' : `1px solid ${border}`, overflow: 'hidden', opacity: isThisDragging ? 0.35 : 1, transition: 'opacity 0.1s, border 0.1s' }}>
 
       {/* Drag handle */}
       <div
@@ -80,8 +83,8 @@ export default function BuyerCard({
           });
         }}
         onDragEnd={() => { dragBuyerRef.current = null; onSetDraggingBuyerId(null); onSetDragOverBucket(null); }}
-        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', cursor: b.id ? 'grab' : 'default', background: 'rgba(0,0,0,0.03)', borderBottom: `1px solid ${border}`, userSelect: 'none' }}>
-        <span style={{ color: '#94a3b8', fontSize: 13, lineHeight: 1, flexShrink: 0 }}>⠿</span>
+        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', cursor: b.id ? 'grab' : 'default', background: 'rgba(0,0,0,0.025)', borderBottom: `1px solid ${border}`, userSelect: 'none' }}>
+        <span style={{ color: '#d1d5db', fontSize: 11, lineHeight: 1, flexShrink: 0 }}>⠿</span>
         <div style={{ width: 28, height: 28, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -96,6 +99,18 @@ export default function BuyerCard({
       <div style={{ padding: '10px 12px 12px' }}>
         {b.pinned && (
           <div style={{ fontSize: 9, fontWeight: 700, color: '#7c3aed', letterSpacing: 0.4, marginBottom: 8 }}>MANUALLY SET</div>
+        )}
+
+        {b.hasNewReply && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#fef9c3', border: '1px solid #fde047', borderRadius: 5, padding: '2px 6px', marginBottom: 6 }}>
+            <span style={{ fontSize: 9, fontWeight: 700, color: '#854d0e', letterSpacing: 0.3 }}>Reply</span>
+            {onDismissNewReply && (
+              <button
+                onClick={e => { e.stopPropagation(); onDismissNewReply(); }}
+                style={{ fontSize: 9, color: '#92400e', background: 'none', border: 'none', cursor: 'pointer', padding: 0, lineHeight: 1, fontWeight: 700 }}
+              >✕</button>
+            )}
+          </div>
         )}
 
         {!hideEmailActions && bucket === 'noReply' && (
@@ -144,6 +159,16 @@ export default function BuyerCard({
 
         {!hideEmailActions && bucket === 'safebox' && (
           <button onClick={() => onCompose('followup', i)} style={{ ...btnBase, width: '100%', background: '#0e7490', color: '#fff' }}>Follow Up</button>
+        )}
+
+        {/* Email chain preview */}
+        {b.lastReplyAt && (
+          <div style={{ marginTop: 6 }}>
+            <button onClick={() => onViewEmailChain(i)}
+              style={{ width: '100%', fontSize: 11, padding: '5px 0', borderRadius: 8, border: `1px solid ${border}`, background: 'rgba(0,0,0,0.02)', color: '#0369a1', cursor: 'pointer', fontWeight: 600 }}>
+              View Replies
+            </button>
+          </div>
         )}
 
         {/* Move controls */}

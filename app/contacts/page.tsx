@@ -11,7 +11,6 @@ type Contact = {
 };
 
 const NAVY = '#0a1f3d';
-const NAVY_LIGHT = '#152d54';
 const BORDER = '#e2e8f0';
 const MUTED = '#64748b';
 const BG = '#f0f2f7';
@@ -79,36 +78,14 @@ export default function ContactsPage() {
   const loadMore = () => fetchContacts(page + 1, search, industry, true);
 
   return (
-    <main style={{ minHeight: '100vh', background: BG, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
-
-      {/* Navbar */}
-      <div style={{
-        background: `linear-gradient(135deg, ${NAVY} 0%, ${NAVY_LIGHT} 100%)`,
-        padding: '0 1.75rem', display: 'flex', alignItems: 'center',
-        height: 58, gap: 12, position: 'sticky', top: 0, zIndex: 99,
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
-        boxShadow: '0 2px 20px rgba(10,31,61,0.3)',
-      }}>
-        <img src="/logo.png" alt="AAG" style={{ width: 30, height: 30, borderRadius: 6, objectFit: 'contain' }} />
-        <div>
-          <div style={{ color: '#fff', fontWeight: 700, fontSize: 14, lineHeight: 1.2 }}>Ardent Advisory</div>
-          <div style={{ color: '#6b8cba', fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>CIM Pipeline</div>
-        </div>
-        <div style={{ width: 1, height: 28, background: 'rgba(255,255,255,0.1)', margin: '0 4px' }} />
-        <a href="/" style={{ color: '#a0b4cc', fontSize: 12, textDecoration: 'none' }}>← Deals</a>
-        <span style={{ color: '#6b8cba', fontSize: 12 }}>/ Contacts</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 30, height: 30, borderRadius: 6, background: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#fff', fontWeight: 700 }}>E</div>
-          <span style={{ color: '#a0b4cc', fontSize: 12 }}>Ethan</span>
-        </div>
-      </div>
+    <main style={{ minHeight: '100vh', background: BG }}>
 
       <div style={{ maxWidth: 1100, margin: '0 auto', padding: '2rem 1.5rem' }}>
 
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
           <div>
-            <h1 style={{ fontSize: 24, fontWeight: 800, color: NAVY, margin: '0 0 4px', letterSpacing: -0.5 }}>Zoho Contacts</h1>
+            <h1 style={{ fontSize: 30, fontWeight: 700, color: NAVY, margin: '0 0 4px' }}>Zoho Contacts</h1>
             <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
               {loading ? 'Loading…' : error ? 'Could not load contacts' : (
                 <>Showing {contacts.length} contacts{hasMore ? ' — more available' : ''}</>

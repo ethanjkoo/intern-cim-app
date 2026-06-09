@@ -61,28 +61,14 @@ export default function Settings() {
   const saveBtnBg = saveState === 'saved' ? '#27500a' : saveState === 'error' ? '#7f1d1d' : '#0f2548';
 
   return (
-    <main style={{ minHeight: '100vh', background: '#f4f6f9', fontFamily: "'Segoe UI', sans-serif" }}>
-
-      {/* Navbar */}
-      <div style={{ background: '#0f2548', padding: '0 2rem', display: 'flex', alignItems: 'center', height: 56, gap: 12, position: 'sticky', top: 0, zIndex: 100 }}>
-        <img src="/logo.png" alt="Ardent Advisory Group" style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'contain' }} />
-        <span style={{ color: '#fff', fontWeight: 600, fontSize: 15 }}>Ardent Advisory Group</span>
-        <span style={{ color: '#6b8cba', fontSize: 13 }}>
-          / <a href="/" style={{ background: 'transparent', border: '1px solid #2a5298', borderRadius: 8, padding: '5px 12px', fontSize: 13, cursor: 'pointer', color: '#a0b4cc', textDecoration: 'none' }}>Deals</a>
-        </span>
-        <span style={{ color: '#6b8cba', fontSize: 13 }}>/ Settings</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#2a5298', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#fff', fontWeight: 600 }}>E</div>
-          <span style={{ color: '#a0b4cc', fontSize: 12 }}>Ethan</span>
-        </div>
-      </div>
+    <main style={{ minHeight: '100vh', background: '#f4f6f9' }}>
 
       <div style={{ maxWidth: 860, margin: '0 auto', padding: '2rem 1rem' }}>
 
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
           <div>
-            <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f2548', margin: 0 }}>Settings</h1>
+            <h1 style={{ fontSize: 30, fontWeight: 700, color: '#0a1f3d', margin: 0 }}>Settings</h1>
             <p style={{ fontSize: 13, color: '#6b7280', margin: '4px 0 0' }}>Configure company info and email templates</p>
           </div>
           <button onClick={handleSave} disabled={saveState === 'saving'}

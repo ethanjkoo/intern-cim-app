@@ -46,10 +46,6 @@ export default function Navbar({ view, dealName, onNewDeal, onBackToDashboard }:
       )}
 
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <NavBtn label="Contacts" onClick={() => { window.location.href = '/contacts'; }} />
-        <NavBtn label="Weekly Review" onClick={() => { window.location.href = '/review'; }} />
-        <NavBtn label="Activity Log" onClick={() => { window.location.href = '/log'; }} />
-        <NavBtn label="Settings" onClick={() => { window.location.href = '/settings'; }} />
         <NavBtn label="+ New Deal" onClick={onNewDeal} />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid rgba(255,255,255,0.1)' }}>

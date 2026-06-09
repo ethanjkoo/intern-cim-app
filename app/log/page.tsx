@@ -1,12 +1,10 @@
 'use client';
 import { useState, useEffect, useMemo } from 'react';
 
-const NAVY       = '#0a1f3d';
-const NAVY_LIGHT = '#152d54';
-const BORDER     = '#e2e8f0';
-const MUTED      = '#64748b';
-const BG         = '#f0f2f7';
-const ACCENT     = '#2563eb';
+const NAVY   = '#0a1f3d';
+const BORDER = '#e2e8f0';
+const MUTED  = '#64748b';
+const BG     = '#f0f2f7';
 
 type Deal = { id: number; name: string; stage: string };
 
@@ -203,38 +201,14 @@ export default function LogPage() {
   };
 
   return (
-    <main style={{ minHeight: '100vh', background: BG, fontFamily: "var(--font-plus-jakarta-sans), 'Plus Jakarta Sans', sans-serif" }}>
-
-      {/* Navbar */}
-      <div style={{
-        background: `linear-gradient(135deg, ${NAVY} 0%, ${NAVY_LIGHT} 100%)`,
-        padding: '0 1.75rem', display: 'flex', alignItems: 'center',
-        height: 58, gap: 12, position: 'sticky', top: 0, zIndex: 99,
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
-        boxShadow: '0 2px 20px rgba(10,31,61,0.3)',
-      }}>
-        <img src="/logo.png" alt="AAG" style={{ width: 30, height: 30, borderRadius: 6, objectFit: 'contain' }} />
-        <div>
-          <div style={{ color: '#fff', fontWeight: 700, fontSize: 14, lineHeight: 1.2 }}>Ardent Advisory</div>
-          <div style={{ color: '#6b8cba', fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' }}>CIM Pipeline</div>
-        </div>
-        <div style={{ width: 1, height: 28, background: 'rgba(255,255,255,0.1)', margin: '0 4px' }} />
-        <a href="/" className="nav-btn" style={{ textDecoration: 'none' }}>← Deals</a>
-        <span style={{ color: '#6b8cba', fontSize: 12 }}>/ Activity Log</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 30, height: 30, borderRadius: 6, background: ACCENT, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#fff', fontWeight: 700 }}>E</div>
-          <span style={{ color: '#a0b4cc', fontSize: 12 }}>Ethan</span>
-        </div>
-      </div>
+    <main style={{ minHeight: '100vh', background: BG }}>
 
       <div style={{ maxWidth: 900, margin: '0 auto', padding: '2rem 1.5rem' }}>
 
         {/* Header + deal picker */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: -1, background: 'linear-gradient(135deg, #0a1f3d 0%, #2563eb 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>
-              Activity Log
-            </div>
+            <div style={{ fontSize: 30, fontWeight: 700, color: NAVY }}>Activity Log</div>
             <div style={{ fontSize: 12, color: MUTED, marginTop: 2 }}>Buyer movements and status changes</div>
           </div>
 

@@ -3,6 +3,15 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --navy: #0a1f3d;
+  --navy-mid: #1e3a6e;
+  --accent: #2563eb;
+  --accent-cyan: #0891b2;
+  --border: #e2e8f0;
+  --bg-subtle: #f8fafc;
+  --text: #1e293b;
+  --muted: #64748b;
+  --gradient-brand: linear-gradient(135deg, #1e3a6e 0%, #0891b2 100%);
 }
 
 @theme inline {
@@ -22,10 +31,142 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), sans-serif;
 }
 
-/* Nav buttons — hover handled here so hoveredNav state is not needed */
+/* ── Sidebar nav links ── */
+.nav-link {
+  display: block;
+  text-decoration: none;
+  padding: 9px 12px 9px 14px;
+  margin-bottom: 2px;
+  font-size: 15px;
+  font-weight: 500;
+  color: #4b5563;
+  border-radius: 8px;
+  border-left: 3px solid transparent;
+  transition: background 0.15s ease, color 0.15s ease, border-left-color 0.15s ease;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.nav-link:hover {
+  background: #eff6ff;
+  color: #1e3a6e;
+  border-left-color: #93c5fd;
+}
+.nav-link--active {
+  color: #0f172a;
+  font-weight: 600;
+  background: #eff6ff;
+  border-left-color: #2563eb;
+}
+
+/* New Deal button in sidebar */
+.btn-new-deal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--gradient-brand);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  margin-bottom: 12px;
+  border: none;
+  cursor: pointer;
+  transition: opacity 0.15s ease, box-shadow 0.15s ease;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.btn-new-deal:hover {
+  opacity: 0.9;
+  box-shadow: 0 4px 16px rgba(8, 145, 178, 0.35);
+}
+
+/* ── Shared button classes ── */
+.btn-primary {
+  background: #1e3a6e;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 22px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #0891b2;
+}
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: #f1f5f9;
+  color: #1e293b;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.btn-secondary:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-danger {
+  background: #ef4444;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #dc2626;
+}
+
+/* ── Input / Textarea focus ── */
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important;
+}
+
+/* ── Modal entrance animation ── */
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.modal-enter {
+  animation: modal-in 0.18s ease-out forwards;
+}
+
+/* ── Nav buttons (legacy top nav) ── */
 .nav-btn {
   background: transparent;
   border: 1px solid #214179;
@@ -46,17 +187,38 @@ body {
   transform: scale(1.04);
 }
 
-/* Deal cards — hover handled here so hoveredDeal state is not needed */
+/* ── Deal cards ── */
 .deal-card { transition: all 0.2s ease; }
 .deal-card:hover {
-  border-color: #c7d4e8 !important;
+  border-color: #bfdbfe !important;
   transform: translateY(-3px);
   box-shadow: 0 12px 40px rgba(10,31,61,0.12) !important;
 }
-.deal-card:hover .deal-open-btn { background: #0a1f3d !important; color: #fff !important; }
+.deal-card:hover .deal-open-btn { background: #1e3a6e !important; color: #fff !important; }
 .deal-card:hover .deal-delete-btn { background: #fef2f2 !important; }
 
 .new-deal-card { transition: all 0.2s ease; }
-.new-deal-card:hover { background: #f8faff !important; border-color: #2563eb !important; transform: translateY(-3px); }
+.new-deal-card:hover { background: #f0f7ff !important; border-color: #2563eb !important; transform: translateY(-3px); }
 .new-deal-card:hover .new-deal-icon { background: #dbeafe !important; }
-.new-deal-card:hover .new-deal-label { color: #2563eb !important; }
+.new-deal-card:hover .new-deal-label { color: #1d4ed8 !important; }
+
+/* ── Close button in modals ── */
+.modal-close-btn {
+  background: #f1f5f9;
+  border: none;
+  cursor: pointer;
+  font-size: 16px;
+  color: #64748b;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+  flex-shrink: 0;
+}
+.modal-close-btn:hover {
+  background: #e2e8f0;
+  color: #1e293b;
+}

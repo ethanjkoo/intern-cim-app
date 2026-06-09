@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import { type NextRequest } from 'next/server';
 import { getDb } from './db';
 
 const SESSION_HOURS = 8;
@@ -96,6 +97,14 @@ export function getUserByUsername(
       .prepare('SELECT id, username, password_hash FROM users WHERE username = ?')
       .get(username) as { id: number; username: string; password_hash: string }) ?? null
   );
+}
+
+// --- Request helper ---
+
+export function getSessionUser(req: NextRequest): { id: number; username: string } | null {
+  const token = req.cookies.get('session')?.value;
+  if (!token) return null;
+  return validateSession(token);
 }
 
 // --- Seed default admin (runs once on first boot) ---

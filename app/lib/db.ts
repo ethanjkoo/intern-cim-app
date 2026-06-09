@@ -150,3 +150,9 @@ export function incrementQuota(dbInstance: Database.Database, today: string): vo
     ON CONFLICT(date) DO UPDATE SET sent_count = sent_count + 1
   `).run(today);
 }
+
+export function decrementQuota(dbInstance: Database.Database, today: string): void {
+  dbInstance.prepare(`
+    UPDATE email_quota SET sent_count = MAX(0, sent_count - 1) WHERE date = ?
+  `).run(today);
+}

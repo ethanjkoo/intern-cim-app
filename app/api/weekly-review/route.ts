@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '../../lib/auth';
 import { getDb } from '../../lib/db';
 
 function currentMonday(): string {
@@ -21,6 +22,7 @@ function formatLabel(dateStr: string): string {
 }
 
 export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { searchParams } = new URL(req.url);
   const mode = searchParams.get('mode');
 

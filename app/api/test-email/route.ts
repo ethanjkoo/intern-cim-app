@@ -1,7 +1,9 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '../../lib/auth';
 import { getZohoAccessToken } from '../../lib/zoho';
 
-export async function POST() {
+export async function POST(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const accessToken = await getZohoAccessToken();
     const res = await fetch('https://www.zohoapis.com/crm/v2/users?type=CurrentUser', {

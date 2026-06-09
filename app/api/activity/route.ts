@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../lib/db';
+import { getSessionUser } from '../../lib/auth';
 
 export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const { searchParams } = new URL(req.url);
     const dealId = searchParams.get('dealId');
@@ -26,6 +28,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const { dealId, buyerId, action, details } = await req.json();
     if (!dealId || !action) {

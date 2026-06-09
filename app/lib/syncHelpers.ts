@@ -39,6 +39,18 @@ export interface SyncDeps {
   higherStatus: (a: string, b: string) => string;
 }
 
+export const STATUS_RANK: Record<string, number> = {
+  nda_signed: 4, redlined: 3, declined: 2, replied: 1, no_response: 0, none: 0,
+};
+
+export const REPLY_RANK: Record<string, number> = {
+  signed: 3, redlined: 2, declined: 2,
+};
+
+export function higherStatus(a: string, b: string): string {
+  return (STATUS_RANK[a] ?? 0) >= (STATUS_RANK[b] ?? 0) ? a : b;
+}
+
 export function resolveAttachment(email: ZohoEmail): boolean {
   return (
     (Array.isArray(email.attachments) && email.attachments.length > 0) ||

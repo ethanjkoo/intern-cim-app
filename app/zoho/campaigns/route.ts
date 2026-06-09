@@ -4,10 +4,12 @@
 // Requires OAuth scope: ZohoCampaigns.mailinglists.READ
 // Add this scope to your Zoho API Console OAuth app and re-generate the refresh token.
 
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '@/app/lib/auth';
 import { getZohoAccessToken } from '@/app/lib/zoho';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const accessToken = await getZohoAccessToken();
 

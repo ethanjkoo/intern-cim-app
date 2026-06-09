@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../lib/db';
+import { getSessionUser } from '../../lib/auth';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const db = getDb();
     const deals = db.prepare('SELECT * FROM deals ORDER BY created_at DESC').all() as Record<string, unknown>[];
@@ -29,6 +31,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const db = getDb();
     const { name, teaserFile, cimFile, ndaFile, color, emoji, logo } = await req.json();

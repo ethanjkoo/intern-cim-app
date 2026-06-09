@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, checkQuota, incrementQuota } from '../lib/db';
+import { getSessionUser } from '../lib/auth';
 import { getZohoAccessToken } from '../lib/zoho';
 import { uploadToZFS } from '../lib/zohoUpload';
 
@@ -64,7 +65,8 @@ async function sendZohoMail(params: {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     if (!process.env.ZOHO_CLIENT_ID || !process.env.ZOHO_CLIENT_SECRET || !process.env.ZOHO_REFRESH_TOKEN || !ZOHO_FROM_EMAIL) {
       return NextResponse.json({
@@ -82,7 +84,7 @@ export async function GET() {
     const data = await res.json();
 
     if (!data.users?.[0]) {
-      throw new Error(`CRM connection failed: ${JSON.stringify(data)}`);
+      throw new Error('CRM connection failed');
     }
 
     // Check scopes via token introspect — non-fatal if endpoint unavailable
@@ -115,15 +117,17 @@ export async function GET() {
     });
 
   } catch (error) {
+    console.error('[Zoho] Connection check failed:', error);
     return NextResponse.json({
       connected: false,
-      message: error instanceof Error ? error.message : 'Connection failed',
+      message: 'Connection failed',
       quotaToday: 0,
     });
   }
 }
 
 export async function POST(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const body = await req.json();
     const { emailType, buyer, dealId, dealName, subject, emailBody, filesBase64, fileNames, zohoRecordId, zohoModule, fresh } = body;
@@ -185,9 +189,6 @@ export async function POST(req: NextRequest) {
 
   } catch (error) {
     console.error('[Zoho Mail] Error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Unknown error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to send email' }, { status: 500 });
   }
 }

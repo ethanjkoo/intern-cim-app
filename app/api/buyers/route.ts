@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../lib/db';
+import { getSessionUser } from '../../lib/auth';
 
 export async function POST(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const db = getDb();
     const { dealId, name, email, company, zohoRecordId, zohoModule } = await req.json();

@@ -4,12 +4,14 @@
 // Requires OAuth scope: ZohoCampaigns.contact.READ
 
 import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '@/app/lib/auth';
 import { getZohoAccessToken } from '@/app/lib/zoho';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ listKey: string }> }
 ) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const { listKey } = await params;
     const accessToken = await getZohoAccessToken();

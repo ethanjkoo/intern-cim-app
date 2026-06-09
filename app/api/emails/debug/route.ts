@@ -4,10 +4,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
+import { getSessionUser } from '../../../lib/auth';
 import { getZohoAccessToken } from '../../../lib/zoho';
 import { classifyEmailDebug, subjectMatchesDeal } from '../../../lib/emailClassifier';
 
 export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { searchParams } = new URL(req.url);
   const buyerId = searchParams.get('buyerId');
 

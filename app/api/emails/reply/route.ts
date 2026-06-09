@@ -6,7 +6,8 @@
 // so the response threads correctly in the buyer's email client.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, checkQuota, incrementQuota } from '../../../lib/db';
+import { getDb, checkQuota, incrementQuota, decrementQuota } from '../../../lib/db';
+import { getSessionUser } from '../../../lib/auth';
 import { getZohoAccessToken } from '../../../lib/zoho';
 import { uploadBase64ToZFS } from '../../../lib/zohoUpload';
 import { defaultTemplates, defaultCompany, type Templates, type Company } from '../../../lib/defaultSettings';
@@ -28,14 +29,15 @@ function applyPlaceholders(text: string, buyerName: string, signature: string): 
 }
 
 export async function POST(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const db = getDb();
+  let quotaResult: ReturnType<typeof checkQuota> | undefined;
   try {
     const { buyerId, dealId, decision, subject: customSubject, body: customBody, fileBase64, fileName } = await req.json();
 
     if (!buyerId || !dealId || !['accept', 'decline'].includes(decision)) {
       return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 });
     }
-
-    const db = getDb();
     const templates = loadSetting<Templates>(db, 'templates', defaultTemplates);
     const company   = loadSetting<Company>(db, 'company', defaultCompany);
     const signature = company.signature || ZOHO_FROM_NAME;
@@ -58,8 +60,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No redline email found for this buyer' }, { status: 404 });
     }
 
-    const quota = checkQuota(db);
-    if (quota.exceeded) {
+    quotaResult = db.transaction(() => {
+      const q = checkQuota(db);
+      if (!q.exceeded) incrementQuota(db, q.today);
+      return q;
+    })();
+    if (quotaResult.exceeded) {
       return NextResponse.json({ error: 'Daily email quota reached — try again tomorrow' }, { status: 429 });
     }
 
@@ -110,10 +116,8 @@ export async function POST(req: NextRequest) {
     const data = await res.json();
     const status = data.data?.[0]?.status ?? data.status;
     if (status !== 'success') {
-      throw new Error(`Zoho send failed: ${JSON.stringify(data)}`);
+      throw new Error('Email send failed');
     }
-
-    incrementQuota(db, quota.today);
 
     db.transaction(() => {
       // Accepting redlines means the NDA is now agreed — advance status to nda_signed.
@@ -132,9 +136,9 @@ export async function POST(req: NextRequest) {
 
   } catch (error) {
     console.error('[Reply] Error:', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Unknown error' },
-      { status: 500 }
-    );
+    if (quotaResult && !quotaResult.exceeded) {
+      decrementQuota(db, quotaResult.today);
+    }
+    return NextResponse.json({ error: 'Failed to send reply' }, { status: 500 });
   }
 }

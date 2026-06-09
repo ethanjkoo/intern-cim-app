@@ -15,6 +15,7 @@ import { getDb } from '../../../lib/db';
 import { getZohoAccessToken } from '../../../lib/zoho';
 import { classifyEmail, isAutoReply, subjectMatchesDeal } from '../../../lib/emailClassifier';
 import { getSessionUser } from '../../../lib/auth';
+import { STATUS_RANK, REPLY_RANK, higherStatus } from '../../../lib/syncHelpers';
 
 interface ZohoEmail {
   message_id: string;
@@ -105,14 +106,6 @@ async function fetchContactEmails(contactId: string, module: string, accessToken
   return all;
 }
 
-const STATUS_RANK: Record<string, number> = {
-  nda_signed: 4, redlined: 3, declined: 2, replied: 1, no_response: 0, none: 0,
-};
-
-function higherStatus(a: string, b: string): string {
-  return (STATUS_RANK[a] ?? 0) >= (STATUS_RANK[b] ?? 0) ? a : b;
-}
-
 export async function GET(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
@@ -152,9 +145,6 @@ export async function GET(req: NextRequest) {
     const fixAttachment  = db.prepare('UPDATE email_events SET has_attachment = 1 WHERE zoho_message_id = ?');
     const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
     const updateReplyStamp = db.prepare("UPDATE buyers SET last_reply_at = ? WHERE id = ? AND (last_reply_at = '' OR last_reply_at < ?)");
-    // signed and redlined are peers — both rank 2, bidirectional transitions allowed.
-    // declined can override redlined (buyer rejected after failed negotiation) but not signed.
-    const REPLY_RANK: Record<string, number> = { signed: 3, redlined: 2, declined: 2 };
     const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
     const setHasNewReply = db.prepare('UPDATE buyers SET has_new_reply = ? WHERE id = ?');
     const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");

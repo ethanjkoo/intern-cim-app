@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
+import { getSessionUser } from '../../../lib/auth';
 
 export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { searchParams } = new URL(req.url);
   const buyerId = parseInt(searchParams.get('buyerId') ?? '', 10);
   if (!buyerId) return NextResponse.json({ error: 'buyerId required' }, { status: 400 });

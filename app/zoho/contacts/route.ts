@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '@/app/lib/auth';
 import { getZohoAccessToken } from '@/app/lib/zoho';
 
 export type ZohoContact = {
@@ -24,6 +25,7 @@ function parseContact(c: Record<string, unknown>): ZohoContact {
 }
 
 export async function GET(req: NextRequest) {
+  if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const { searchParams } = new URL(req.url);
     const search   = searchParams.get('search') || '';

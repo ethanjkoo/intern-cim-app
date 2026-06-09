@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
 import { classifyEmail, classifyEmailDebug, isAutoReply, subjectMatchesDeal } from '../../../lib/emailClassifier';
 import { getSessionUser } from '../../../lib/auth';
+import { STATUS_RANK, REPLY_RANK, higherStatus } from '../../../lib/syncHelpers';
 
 interface VirtualEmail {
   subject: string;
@@ -19,15 +20,6 @@ interface BuyerRow {
   reply_type: string;
   last_reply_at: string;
   pinned: number;
-}
-
-const STATUS_RANK: Record<string, number> = {
-  nda_signed: 4, redlined: 3, declined: 2, replied: 1, no_response: 0, none: 0,
-};
-const REPLY_RANK: Record<string, number> = { signed: 3, redlined: 2, declined: 2 };
-
-function higherStatus(a: string, b: string): string {
-  return (STATUS_RANK[a] ?? 0) >= (STATUS_RANK[b] ?? 0) ? a : b;
 }
 
 export async function POST(req: NextRequest) {

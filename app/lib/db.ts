@@ -156,3 +156,9 @@ export function decrementQuota(dbInstance: Database.Database, today: string): vo
     UPDATE email_quota SET sent_count = MAX(0, sent_count - 1) WHERE date = ?
   `).run(today);
 }
+
+export function getSetting<T>(db: Database.Database, key: string, fallback: T): T {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  if (!row) return fallback;
+  try { return { ...(fallback as object), ...JSON.parse(row.value) } as T; } catch { return fallback; }
+}

@@ -6,20 +6,15 @@
 // so the response threads correctly in the buyer's email client.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, checkQuota, incrementQuota, decrementQuota } from '../../../lib/db';
+import { getDb, checkQuota, incrementQuota, decrementQuota, getSetting } from '../../../lib/db';
 import { getSessionUser } from '../../../lib/auth';
 import { getZohoAccessToken } from '../../../lib/zoho';
 import { uploadBase64ToZFS } from '../../../lib/zohoUpload';
 import { defaultTemplates, defaultCompany, type Templates, type Company } from '../../../lib/defaultSettings';
+import { logActivity } from '../../../lib/activityLogger';
 
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
 const ZOHO_FROM_NAME = process.env.ZOHO_FROM_NAME || 'Ardent Advisory Group';
-
-function loadSetting<T>(db: ReturnType<typeof getDb>, key: string, fallback: T): T {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  if (!row) return fallback;
-  try { return { ...fallback, ...JSON.parse(row.value) }; } catch { return fallback; }
-}
 
 function applyPlaceholders(text: string, buyerName: string, signature: string): string {
   return text
@@ -38,8 +33,8 @@ export async function POST(req: NextRequest) {
     if (!buyerId || !dealId || !['accept', 'decline'].includes(decision)) {
       return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 });
     }
-    const templates = loadSetting<Templates>(db, 'templates', defaultTemplates);
-    const company   = loadSetting<Company>(db, 'company', defaultCompany);
+    const templates = getSetting<Templates>(db, 'templates', defaultTemplates);
+    const company   = getSetting<Company>(db, 'company', defaultCompany);
     const signature = company.signature || ZOHO_FROM_NAME;
 
     const buyer = db.prepare('SELECT * FROM buyers WHERE id = ?').get(buyerId) as {
@@ -125,11 +120,7 @@ export async function POST(req: NextRequest) {
       if (decision === 'accept') {
         db.prepare("UPDATE buyers SET nda_status = 'nda_signed' WHERE id = ?").run(buyerId);
       }
-      db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)').run(
-        dealId, buyerId,
-        decision === 'accept' ? 'nda_redline_accepted' : 'nda_redline_declined',
-        buyer.email,
-      );
+      logActivity(db, dealId, buyerId, decision === 'accept' ? 'nda_redline_accepted' : 'nda_redline_declined', buyer.email);
     })();
 
     return NextResponse.json({ success: true });

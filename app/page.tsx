@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useTemplates } from './context/TemplatesContext';
 import { COLORS } from './lib/colors';
 import { mapBuyer, sendViaZoho } from './lib/clientApi';
+import { postActivity } from './lib/activityClient';
 import Spinner from './components/Spinner';
 import BuyerCard, { ColHeader, NdaEmpty } from './components/BuyerCard';
 import ModalOverlay, { type ModalCtx } from './components/ModalOverlay';
@@ -351,12 +352,7 @@ export default function Home() {
         field === 'cimStatus'                            ? 'cim_status_changed' : null;
       if (action) {
         const from = oldBuyer ? (oldBuyer as Record<string, unknown>)[field] as string | undefined : undefined;
-        const details = JSON.stringify({ from: from ?? '', to: value });
-        fetch('/api/activity', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ dealId, buyerId, action, details }),
-        });
+        postActivity(dealId, buyerId, action, JSON.stringify({ from: from ?? '', to: value }));
       }
     }
   };
@@ -471,11 +467,7 @@ export default function Home() {
       body: JSON.stringify(body),
     });
     if (activeDeal?.id) {
-      fetch('/api/activity', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dealId: activeDeal.id, buyerId, action: 'buyer_moved', details: JSON.stringify({ from: prevBucket, to: target }) }),
-      });
+      postActivity(activeDeal.id, buyerId, 'buyer_moved', JSON.stringify({ from: prevBucket, to: target }));
     }
     setBuyers(prev => prev.map(b => {
       if (b.id !== buyerId) return b;
@@ -507,11 +499,7 @@ export default function Home() {
       body: JSON.stringify({ pinned: 0 }),
     });
     if (activeDeal?.id) {
-      fetch('/api/activity', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dealId: activeDeal.id, buyerId, action: 'buyer_unpinned', details: '' }),
-      });
+      postActivity(activeDeal.id, buyerId, 'buyer_unpinned', '');
     }
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, pinned: false } : b));
     setMovingBuyer(null);
@@ -570,10 +558,8 @@ export default function Home() {
       const { subject, body } = draft ?? resolveTemplate('teaser', buyer.name);
       const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
       if (result.success && buyer.id) {
-        await Promise.all([
-          fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) }),
-          fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_sent', details: buyer.email }) }),
-        ]);
+        postActivity(dealId, buyer.id, 'teaser_sent', buyer.email);
+        await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) });
       }
       return result.success;
     }));
@@ -650,7 +636,7 @@ export default function Home() {
       const { subject, body } = resolveTemplate('teaser', buyer.name);
       const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
       if (result.success && buyer.id) {
-        fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dealId, buyerId: buyer.id, action: 'teaser_resent', details: buyer.email }) });
+        postActivity(dealId, buyer.id, 'teaser_resent', buyer.email);
       }
       return result.success;
     }));
@@ -788,12 +774,8 @@ export default function Home() {
           teaser: 'teaser_sent', cim: 'cim_sent', nda: 'nda_sent',
           thankyou: 'thankyou_sent', followup: 'followup_sent',
         };
-        const updates: Promise<unknown>[] = [
-          fetch('/api/activity', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dealId, buyerId, action: actionMap[emailType] ?? `${emailType}_sent`, details: buyer.email }),
-          }),
-        ];
+        postActivity(dealId, buyerId, actionMap[emailType] ?? `${emailType}_sent`, buyer.email);
+        const updates: Promise<unknown>[] = [];
         if (emailType === 'teaser') {
           updates.push(fetch(`/api/buyers/${buyerId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) }));
           setBuyers(prev => prev.map((b, idx) => idx === buyerIndex ? { ...b, teaserStatus: 'sent' as const } : b));
@@ -969,7 +951,7 @@ export default function Home() {
       <div style={{ maxWidth: 1400, margin: '0 auto', padding: '2rem 1.5rem' }}>
         <button
           onClick={() => { setView('dashboard'); loadDeals(); }}
-          style={{ background: 'none', border: 'none', padding: 0, marginBottom: 16, fontSize: 12, color: '#6b7280', cursor: 'pointer', fontWeight: 500, display: 'flex', alignItems: 'center', gap: 4 }}
+          style={{ background: COLORS.white, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '7px 14px', marginBottom: 16, fontSize: 13, color: '#6b7280', cursor: 'pointer', fontWeight: 500, display: 'flex', alignItems: 'center', gap: 4 }}
         >
           ← Dashboard
         </button>

@@ -15,34 +15,7 @@ import { getDb } from '../../../lib/db';
 import { getZohoAccessToken } from '../../../lib/zoho';
 import { classifyEmail, isAutoReply, subjectMatchesDeal } from '../../../lib/emailClassifier';
 import { getSessionUser } from '../../../lib/auth';
-import { STATUS_RANK, REPLY_RANK, higherStatus } from '../../../lib/syncHelpers';
-
-interface ZohoEmail {
-  message_id: string;
-  subject: string;
-  content: string;
-  sent: boolean;
-  from: { email: string; user_name: string };
-  time: string;
-  // Zoho may use any of these — checked at runtime
-  attachments?: Array<unknown>;
-  attachment?: Array<unknown> | Record<string, unknown>;
-  has_attachment?: boolean | number;
-  attachment_count?: number;
-}
-
-interface BuyerRow {
-  id: number;
-  deal_id: number;
-  name: string;
-  email: string;
-  zoho_record_id: string;
-  zoho_module: string;
-  nda_status: string;
-  last_reply_at: string;
-  reply_type: string;
-  pinned: number;
-}
+import { STATUS_RANK, REPLY_RANK, higherStatus, type ZohoEmail, type BuyerRow } from '../../../lib/syncHelpers';
 
 async function fetchEmailBody(contactId: string, module: string, messageId: string, accessToken: string): Promise<string> {
   try {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
 import { getSessionUser } from '../../../lib/auth';
+import { logActivity } from '../../../lib/activityLogger';
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -39,8 +40,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const db = getDb();
     const buyer = db.prepare('SELECT id, deal_id, name, email FROM buyers WHERE id = ?').get(id) as { id: number; deal_id: number; name: string; email: string } | undefined;
     if (buyer) {
-      db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)')
-        .run(buyer.deal_id, buyer.id, 'buyer_deleted', JSON.stringify({ name: buyer.name, email: buyer.email }));
+      logActivity(db, buyer.deal_id, buyer.id, 'buyer_deleted', { name: buyer.name, email: buyer.email });
     }
     db.prepare('DELETE FROM buyers WHERE id = ?').run(id);
     return NextResponse.json({ success: true });

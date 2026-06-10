@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
 import { getSessionUser } from '../../../lib/auth';
+import { logActivity } from '../../../lib/activityLogger';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -40,8 +41,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     `).run(name, teaserFile || '', cimFile || '', ndaFile || '', stage, color || '', emoji || '', logo || '', mode || 'automatic', id);
 
     if (current && stage && stage !== current.stage) {
-      db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)')
-        .run(id, null, 'deal_stage_changed', JSON.stringify({ from: current.stage, to: stage }));
+      logActivity(db, id, null, 'deal_stage_changed', { from: current.stage, to: stage });
     }
 
     const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(id);

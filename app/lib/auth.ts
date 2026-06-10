@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { type NextRequest } from 'next/server';
+import { type NextRequest, NextResponse } from 'next/server';
+import type Database from 'better-sqlite3';
 import { getDb } from './db';
 
 const SESSION_HOURS = 8;
@@ -105,6 +106,22 @@ export function getSessionUser(req: NextRequest): { id: number; username: string
   const token = req.cookies.get('session')?.value;
   if (!token) return null;
   return validateSession(token);
+}
+
+// --- Route handler wrapper ---
+
+export function withAuth(
+  handler: (req: NextRequest, db: Database.Database) => Promise<NextResponse>,
+  errMsg = 'Internal server error',
+) {
+  return async (req: NextRequest): Promise<NextResponse> => {
+    if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    try {
+      return await handler(req, getDb());
+    } catch {
+      return NextResponse.json({ error: errMsg }, { status: 500 });
+    }
+  };
 }
 
 // --- Seed default admin (runs once on first boot) ---

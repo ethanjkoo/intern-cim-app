@@ -220,6 +220,7 @@ export async function GET(req: NextRequest) {
             const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
             if (shouldUpdate) {
               setReplyType.run(classifiedReplyType, buyer.id);
+              setHasNewReply.run(0, buyer.id);
               buyer.reply_type = classifiedReplyType;
               bucketMoved = true;
               insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '' }));

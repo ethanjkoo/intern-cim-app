@@ -31,7 +31,7 @@ type WeekData = {
   hasNext: boolean;
 };
 
-type OverallData = {
+type TotalData = {
   stats: Stats;
   deals: DealRow[];
 };
@@ -59,10 +59,10 @@ const CARDS: { key: keyof Stats; label: string; icon: string; color: string; bg:
 ];
 
 export default function ReviewPage() {
-  const [mode, setMode]         = useState<'weekly' | 'overall'>('weekly');
+  const [mode, setMode]         = useState<'weekly' | 'total'>('weekly');
   const [weekStart, setWeekStart] = useState<string>(currentMonday);
   const [weekData, setWeekData]   = useState<WeekData | null>(null);
-  const [overallData, setOverallData] = useState<OverallData | null>(null);
+  const [totalData, setTotalData] = useState<TotalData | null>(null);
   const [loading, setLoading]   = useState(true);
 
   const loadWeekly = useCallback(async (ws: string) => {
@@ -75,11 +75,11 @@ export default function ReviewPage() {
     }
   }, []);
 
-  const loadOverall = useCallback(async () => {
+  const loadTotal = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/weekly-review?mode=overall');
-      setOverallData(await res.json());
+      const res = await fetch('/api/weekly-review?mode=total');
+      setTotalData(await res.json());
     } finally {
       setLoading(false);
     }
@@ -87,13 +87,13 @@ export default function ReviewPage() {
 
   useEffect(() => {
     if (mode === 'weekly') loadWeekly(weekStart);
-    else loadOverall();
-  }, [mode, weekStart, loadWeekly, loadOverall]);
+    else loadTotal();
+  }, [mode, weekStart, loadWeekly, loadTotal]);
 
   const prev = () => setWeekStart(ws => addDays(ws, -7));
   const next = () => setWeekStart(ws => addDays(ws, 7));
 
-  const data = mode === 'weekly' ? weekData : overallData;
+  const data = mode === 'weekly' ? weekData : totalData;
   const stats = data?.stats ?? null;
   const deals = data?.deals ?? [];
 
@@ -115,7 +115,7 @@ export default function ReviewPage() {
           <div style={{ fontSize: 30, fontWeight: 700, color: NAVY }}>Review</div>
           <div style={{ display: 'flex', gap: 4, background: '#f1f5f9', borderRadius: 10, padding: 4, border: `1px solid ${BORDER}` }}>
             <button style={tabStyle(mode === 'weekly')} onClick={() => setMode('weekly')}>Weekly</button>
-            <button style={tabStyle(mode === 'overall')} onClick={() => setMode('overall')}>Overall</button>
+            <button style={tabStyle(mode === 'total')} onClick={() => setMode('total')}>Total</button>
           </div>
         </div>
 

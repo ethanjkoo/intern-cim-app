@@ -335,11 +335,12 @@ export default function Home() {
 
   const updateBuyerField = async (buyerId: number, field: string, value: string) => {
     const oldBuyer = buyers.find(b => b.id === buyerId);
-    await fetch(`/api/buyers/${buyerId}`, {
+    const res = await fetch(`/api/buyers/${buyerId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ [field]: value }),
     });
+    if (!res.ok) return;
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, [field]: value } : b));
     const dealId = activeDeal?.id;
     if (dealId) {
@@ -550,24 +551,28 @@ export default function Home() {
     }
     setSendingTeaser(true);
 
+    let sendResults: boolean[] = [];
+    try {
     const { dealId, currentBuyers } = await ensureSaved();
     const targetBuyers = currentBuyers.filter(b => teaserSelected.has(b.email));
 
-    const sendResults = await Promise.all(targetBuyers.map(async (buyer) => {
+    sendResults = await Promise.all(targetBuyers.map(async (buyer) => {
       const draft = draftTemplates[buyer.email];
       const { subject, body } = draft ?? resolveTemplate('teaser', buyer.name);
-      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
-      if (result.success && buyer.id) {
-        postActivity(dealId, buyer.id, 'teaser_sent', buyer.email);
-        await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) });
+      try {
+        const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject, body, files: [teaserFile, ndaFile] });
+        if (result.success && buyer.id) {
+          postActivity(dealId, buyer.id, 'teaser_sent', buyer.email);
+          await fetch(`/api/buyers/${buyer.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teaserStatus: 'sent' }) });
+        }
+        return result.success;
+      } catch {
+        return false;
       }
-      return result.success;
     }));
 
     const successCount = sendResults.filter(Boolean).length;
     const failCount = sendResults.length - successCount;
-
-    setSendingTeaser(false);
 
     const successEmails = new Set(targetBuyers.filter((_, i) => sendResults[i]).map(b => b.email));
 
@@ -605,6 +610,11 @@ export default function Home() {
       setModal({ type: 'send_success', count: successCount });
     } else {
       setModal({ type: 'send_error' });
+    }
+    } catch {
+      showToast('Failed to send — check your connection and try again', false);
+    } finally {
+      setSendingTeaser(false);
     }
   };
 
@@ -749,6 +759,7 @@ export default function Home() {
       setComposeSending(false);
       return;
     }
+    try {
     const result = await sendViaZoho({
       emailType, buyer, dealId, dealName,
       subject: composeSubject, body: composeBody,
@@ -791,7 +802,11 @@ export default function Home() {
     } else {
       showToast(result.error || 'Failed to send', false);
     }
-    setComposeSending(false);
+    } catch {
+      showToast('Failed to send — check your connection and try again', false);
+    } finally {
+      setComposeSending(false);
+    }
   };
 
   const Toast = () => !toast ? null : (

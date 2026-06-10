@@ -161,14 +161,15 @@ export async function POST(req: NextRequest) {
     // Upload each file to ZFS in parallel — base64 → encrypted ID → attach → discarded, no disk write.
     const fileIds: string[] = [];
     if (Array.isArray(filesBase64) && Array.isArray(fileNames)) {
-      await Promise.all(
+      const uploaded = await Promise.all(
         filesBase64.map(async (b64: string, idx: number) => {
           if (b64 && fileNames[idx]) {
-            const id = await uploadToZFS(Buffer.from(b64, 'base64'), fileNames[idx], accessToken);
-            fileIds.push(id);
+            return await uploadToZFS(Buffer.from(b64, 'base64'), fileNames[idx], accessToken);
           }
+          return null;
         })
       );
+      fileIds.push(...uploaded.filter((id): id is string => !!id));
     }
 
     await sendZohoMail({

@@ -350,7 +350,7 @@ export async function GET(req: NextRequest) {
                   );
                   updatedBuyerIds.add(buyer.id);
                 }
-              } else if (buyer.reply_type) {
+              } else if (!autoReply && buyer.reply_type) {
                 setHasNewReply.run(1, buyer.id);
               }
 

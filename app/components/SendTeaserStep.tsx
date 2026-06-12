@@ -53,30 +53,34 @@ export default function SendTeaserStep({
         <div style={{ fontSize: 12, color: COLORS.text, lineHeight: 1.8 }}>
           <div><strong>Subject:</strong> {resolveTemplate('teaser').subject}</div>
           <div><strong>Attachment:</strong> 📎 {teaserFile?.name || activeDeal?.teaserFile}</div>
-          <div><strong>Recipients:</strong> {teaserSelected.size} of {buyers.length} buyers selected</div>
+          <div><strong>Recipients:</strong> {teaserSelected.size} of {buyers.filter(b => b.teaserStatus === 'pending').length} pending buyers selected</div>
         </div>
       </div>
       <div style={{ marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.text }}>Select recipients:</div>
-          <button onClick={() => teaserSelected.size === buyers.length ? setTeaserSelected(new Set()) : setTeaserSelected(new Set(buyers.map(b => b.email)))}
-            style={{ fontSize: 11, padding: '3px 10px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.navy, fontWeight: 600 }}>
-            {teaserSelected.size === buyers.length ? 'Deselect All' : 'Select All'}
-          </button>
+          {(() => { const pending = buyers.filter(b => b.teaserStatus === 'pending'); return (
+            <button onClick={() => teaserSelected.size === pending.length && pending.length > 0 ? setTeaserSelected(new Set()) : setTeaserSelected(new Set(pending.map(b => b.email)))}
+              style={{ fontSize: 11, padding: '3px 10px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.navy, fontWeight: 600 }}>
+              {teaserSelected.size === pending.length && pending.length > 0 ? 'Deselect All' : 'Select All'}
+            </button>
+          ); })()}
         </div>
         {buyers.map((b, i) => {
+          const alreadySent = b.teaserStatus !== 'pending';
           const checked = teaserSelected.has(b.email);
           return (
-            <div key={i} onClick={() => setTeaserSelected(prev => { const next = new Set(prev); if (next.has(b.email)) next.delete(b.email); else next.add(b.email); return next; })}
-              style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '7px 10px', borderRadius: 8, marginBottom: 2, cursor: 'pointer', background: checked ? '#eff6ff' : '#f8fafc', border: `1px solid ${checked ? '#bfdbfe' : COLORS.border}` }}>
-              <input type="checkbox" checked={checked} readOnly style={{ width: 14, height: 14, accentColor: COLORS.accent, flexShrink: 0, cursor: 'pointer' }} />
-              <div style={{ width: 26, height: 26, borderRadius: 6, background: checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+            <div key={i} onClick={() => { if (alreadySent) return; setTeaserSelected(prev => { const next = new Set(prev); if (next.has(b.email)) next.delete(b.email); else next.add(b.email); return next; }); }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '7px 10px', borderRadius: 8, marginBottom: 2, cursor: alreadySent ? 'default' : 'pointer', opacity: alreadySent ? 0.55 : 1, background: checked ? '#eff6ff' : '#f8fafc', border: `1px solid ${checked ? '#bfdbfe' : COLORS.border}` }}>
+              <input type="checkbox" checked={checked} readOnly disabled={alreadySent} style={{ width: 14, height: 14, accentColor: COLORS.accent, flexShrink: 0, cursor: alreadySent ? 'default' : 'pointer', pointerEvents: 'none' }} />
+              <div style={{ width: 26, height: 26, borderRadius: 6, background: alreadySent ? '#cbd5e1' : checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ fontWeight: 600 }}>{b.name}</span>
+                <span style={{ fontWeight: alreadySent ? 500 : 600, color: alreadySent ? COLORS.muted : COLORS.text }}>{b.name}</span>
                 {b.company && <span style={{ color: COLORS.muted, marginLeft: 6 }}>{b.company}</span>}
                 <div style={{ fontSize: 11, color: COLORS.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{b.email}</div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                {alreadySent && <span style={{ fontSize: 9, fontWeight: 700, color: '#16a34a', background: '#dcfce7', border: '1px solid #86efac', borderRadius: 4, padding: '1px 4px', letterSpacing: 0.3 }}>SENT</span>}
                 {draftTemplates[b.email] && <span style={{ fontSize: 9, fontWeight: 700, color: '#7c3aed', background: '#ede9fe', border: '1px solid #c4b5fd', borderRadius: 4, padding: '1px 4px', letterSpacing: 0.3 }}>EDITED</span>}
                 <button onClick={e => { e.stopPropagation(); openCompose('teaser', i, true); }}
                   style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.muted }}>Edit</button>

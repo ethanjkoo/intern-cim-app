@@ -17,9 +17,10 @@ type Stats = {
   noResponse: number;
   emailsSent: number;
   cimSent: number;
+  outreach?: number;
 };
 
-type DealRow = Stats & { id: number; name: string };
+type DealRow = Stats & { id: number; name: string; outreach?: number };
 
 type WeekData = {
   weekStart: string;
@@ -38,24 +39,24 @@ type TotalData = {
 
 function currentMonday(): string {
   const d = new Date();
-  const day = d.getDay();
+  const day = d.getUTCDay();
   const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
+  d.setUTCDate(d.getUTCDate() + diff);
   return d.toISOString().slice(0, 10);
 }
 
 function addDays(dateStr: string, n: number): string {
-  const d = new Date(dateStr + 'T00:00:00');
-  d.setDate(d.getDate() + n);
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
 
-const CARDS: { key: keyof Stats; label: string; icon: string; color: string; bg: string }[] = [
-  { key: 'ndaSigned',  label: 'NDAs Signed', icon: '✅', color: GREEN,  bg: '#f0fdf4' },
-  { key: 'declined',   label: 'Passed',      icon: '🚫', color: MUTED,  bg: '#f8fafc' },
-  { key: 'noResponse', label: 'No Response', icon: '⏳', color: AMBER,  bg: '#fffbeb' },
-  { key: 'emailsSent', label: 'Emails Sent', icon: '📧', color: ACCENT, bg: '#eff6ff' },
-  { key: 'cimSent',    label: 'CIM Sent',    icon: '📁', color: NAVY,   bg: '#f0f4ff' },
+const CARDS: { key: keyof Stats; label: string; color: string; bg: string }[] = [
+  { key: 'ndaSigned',  label: 'NDAs Signed', color: GREEN,  bg: '#f0fdf4' },
+  { key: 'declined',   label: 'Passed',      color: MUTED,  bg: '#f8fafc' },
+  { key: 'noResponse', label: 'No Response', color: AMBER,  bg: '#fffbeb' },
+  { key: 'emailsSent', label: 'Emails Sent', color: ACCENT, bg: '#eff6ff' },
+  { key: 'cimSent',    label: 'CIM Sent',    color: NAVY,   bg: '#f0f4ff' },
 ];
 
 export default function ReviewPage() {
@@ -141,10 +142,15 @@ export default function ReviewPage() {
         {!loading && stats && (
           <>
             {/* Stat cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 16, marginBottom: '2rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: mode === 'total' ? 'repeat(6, 1fr)' : 'repeat(5, 1fr)', gap: 16, marginBottom: '2rem' }}>
+              {mode === 'total' && (
+                <div style={{ background: '#f0f9ff', border: `1px solid ${BORDER}`, borderRadius: 14, padding: '1.25rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                  <div style={{ fontSize: 36, fontWeight: 800, color: '#0369a1', lineHeight: 1 }}>{stats.outreach ?? 0}</div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: MUTED, textAlign: 'center' }}>Outreach</div>
+                </div>
+              )}
               {CARDS.map(card => (
                 <div key={card.key} style={{ background: card.bg, border: `1px solid ${BORDER}`, borderRadius: 14, padding: '1.25rem 1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                  <div style={{ fontSize: 22 }}>{card.icon}</div>
                   <div style={{ fontSize: 36, fontWeight: 800, color: card.color, lineHeight: 1 }}>{stats[card.key]}</div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: MUTED, textAlign: 'center' }}>{card.label}</div>
                 </div>
@@ -165,13 +171,18 @@ export default function ReviewPage() {
                   <thead>
                     <tr style={{ background: '#f8fafc' }}>
                       <th style={{ padding: '10px 1.25rem', textAlign: 'left', fontWeight: 600, color: MUTED, borderBottom: `1px solid ${BORDER}` }}>Deal</th>
+                      {mode === 'total' && (
+                        <th style={{ padding: '10px 1rem', textAlign: 'center', fontWeight: 600, color: MUTED, borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' }}>
+                          Outreach
+                        </th>
+                      )}
                       {CARDS.map(c => (
                         <th key={c.key} style={{ padding: '10px 1rem', textAlign: 'center', fontWeight: 600, color: MUTED, borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' }}>
-                          {c.icon} {c.label}
+                          {c.label}
                         </th>
                       ))}
                       <th style={{ padding: '10px 1rem', textAlign: 'center', fontWeight: 600, color: MUTED, borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' }}>
-                        ✏️ Redlined
+                        Redlined
                       </th>
                     </tr>
                   </thead>
@@ -179,9 +190,14 @@ export default function ReviewPage() {
                     {deals.map((deal, i) => (
                       <tr key={deal.id} style={{ borderBottom: i < deals.length - 1 ? `1px solid ${BORDER}` : 'none' }}>
                         <td style={{ padding: '12px 1.25rem', fontWeight: 600, color: NAVY }}>{deal.name}</td>
+                        {mode === 'total' && (
+                          <td style={{ padding: '12px 1rem', textAlign: 'center', color: (deal.outreach ?? 0) > 0 ? '#0369a1' : '#cbd5e1', fontWeight: (deal.outreach ?? 0) > 0 ? 700 : 400 }}>
+                            {deal.outreach ?? 0}
+                          </td>
+                        )}
                         {CARDS.map(c => (
-                          <td key={c.key} style={{ padding: '12px 1rem', textAlign: 'center', color: deal[c.key] > 0 ? c.color : '#cbd5e1', fontWeight: deal[c.key] > 0 ? 700 : 400 }}>
-                            {deal[c.key]}
+                          <td key={c.key} style={{ padding: '12px 1rem', textAlign: 'center', color: (deal[c.key] ?? 0) > 0 ? c.color : '#cbd5e1', fontWeight: (deal[c.key] ?? 0) > 0 ? 700 : 400 }}>
+                            {deal[c.key] ?? 0}
                           </td>
                         ))}
                         <td style={{ padding: '12px 1rem', textAlign: 'center', color: deal.redlined > 0 ? ORANGE : '#cbd5e1', fontWeight: deal.redlined > 0 ? 700 : 400 }}>

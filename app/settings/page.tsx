@@ -42,22 +42,22 @@ export default function Settings() {
   };
 
   const tabs = [
-    { id: 'company', label: '🏢 Company Info', sublabel: 'Branding & signature' },
-    { id: 'templates', label: '✉️ Email Templates', sublabel: 'Customize emails' },
-    { id: 'integrations', label: '🔌 Integrations', sublabel: 'Test connections' },
+    { id: 'company', label: 'Company Info', sublabel: 'Branding & signature' },
+    { id: 'templates', label: 'Email Templates', sublabel: 'Customize emails' },
+    { id: 'integrations', label: 'Integrations', sublabel: 'Test connections' },
   ];
 
   const templateTabs: { id: keyof Templates; label: string; color: string; bg: string; note?: string }[] = [
-    { id: 'teaser',         label: '📤 Teaser',          color: '#185fa5', bg: '#e6f1fb' },
-    { id: 'nda',            label: '🤝 NDA',             color: '#6b21a8', bg: '#f3e8ff' },
-    { id: 'cim',            label: '📋 CIM',             color: '#27500a', bg: '#f0f7ee' },
-    { id: 'thankyou',       label: '🙏 Thank You',       color: '#92400e', bg: '#fef3c7' },
-    { id: 'followup',       label: '↩ Follow-Up',        color: '#0e7490', bg: '#ecfeff' },
-    { id: 'redline_accept', label: '✅ Accept Redlines',  color: '#065f46', bg: '#d1fae5', note: 'Subject auto-set as reply to original redline email' },
-    { id: 'redline_decline',label: '❌ Decline Redlines', color: '#991b1b', bg: '#fef2f2', note: 'Subject auto-set as reply to original redline email' },
+    { id: 'teaser',         label: 'Teaser',          color: '#185fa5', bg: '#e6f1fb' },
+    { id: 'nda',            label: 'NDA',             color: '#6b21a8', bg: '#f3e8ff' },
+    { id: 'cim',            label: 'CIM',             color: '#27500a', bg: '#f0f7ee' },
+    { id: 'thankyou',       label: 'Thank You',       color: '#92400e', bg: '#fef3c7' },
+    { id: 'followup',       label: 'Follow-Up',       color: '#0e7490', bg: '#ecfeff' },
+    { id: 'redline_accept', label: 'Accept Redlines', color: '#065f46', bg: '#d1fae5', note: 'Subject auto-set as reply to original redline email' },
+    { id: 'redline_decline',label: 'Decline Redlines',color: '#991b1b', bg: '#fef2f2', note: 'Subject auto-set as reply to original redline email' },
   ];
 
-  const saveBtnLabel = saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? '✓ Saved!' : saveState === 'error' ? '✗ Error' : '💾 Save Settings';
+  const saveBtnLabel = saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Error' : 'Save Settings';
   const saveBtnBg = saveState === 'saved' ? '#27500a' : saveState === 'error' ? '#7f1d1d' : '#0f2548';
 
   return (
@@ -98,12 +98,9 @@ export default function Settings() {
             {/* Company Info Tab */}
             {activeTab === 'company' && (
               <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-                  <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🏢</div>
-                  <div>
-                    <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Company Information</div>
-                    <div style={{ fontSize: 12, color: '#6b7280' }}>Used in email signatures and branding</div>
-                  </div>
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Company Information</div>
+                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Used in email signatures and branding</div>
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -151,12 +148,9 @@ export default function Settings() {
             {/* Email Templates Tab */}
             {activeTab === 'templates' && (
               <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-                  <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>✉️</div>
-                  <div>
-                    <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Email Templates</div>
-                    <div style={{ fontSize: 12, color: '#6b7280' }}>Customize the emails sent at each stage</div>
-                  </div>
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Email Templates</div>
+                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Customize the emails sent at each stage</div>
                 </div>
 
                 {/* Template selector — two rows */}
@@ -182,7 +176,7 @@ export default function Settings() {
                 {/* Note for auto-subject templates */}
                 {templateTabs.find(t => t.id === activeTemplate)?.note && (
                   <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 8, padding: '8px 12px', marginBottom: '1rem', fontSize: 12, color: '#0369a1' }}>
-                    ℹ️ {templateTabs.find(t => t.id === activeTemplate)!.note}
+                    {templateTabs.find(t => t.id === activeTemplate)!.note}
                   </div>
                 )}
 
@@ -235,12 +229,9 @@ export default function Settings() {
             {/* Integrations Tab */}
             {activeTab === 'integrations' && (
               <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: '1.5rem', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.5rem' }}>
-                  <div style={{ width: 36, height: 36, borderRadius: 8, background: '#e8eef7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>🔌</div>
-                  <div>
-                    <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Integrations</div>
-                    <div style={{ fontSize: 12, color: '#6b7280' }}>Verify your email pipeline is working</div>
-                  </div>
+                <div style={{ marginBottom: '1.5rem' }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#0f2548' }}>Integrations</div>
+                  <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Verify your email pipeline is working</div>
                 </div>
 
                 <div style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: '1.25rem' }}>

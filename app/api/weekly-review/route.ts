@@ -177,6 +177,12 @@ function getTotal(): NextResponse {
     WHERE al.action = 'cim_sent'
   `).get() as { cimSent: number };
 
+  const { outreach } = db.prepare(`
+    SELECT COUNT(*) AS outreach FROM buyers b
+    JOIN deals d ON d.id = b.deal_id
+    WHERE b.teaser_status = 'sent'
+  `).get() as { outreach: number };
+
   const deals = db.prepare('SELECT id, name FROM deals ORDER BY created_at DESC').all() as { id: number; name: string }[];
 
   const dealRows = deals.map(deal => {
@@ -210,8 +216,12 @@ function getTotal(): NextResponse {
       SELECT COUNT(*) AS cimSent FROM activity_log WHERE deal_id = ? AND action = 'cim_sent'
     `).get(deal.id) as { cimSent: number };
 
-    return { id: deal.id, name: deal.name, ndaSigned: ds, declined: dd, redlined: dr, noResponse: dnr, emailsSent: des, cimSent: dcs };
+    const { outreach: dor } = db.prepare(`
+      SELECT COUNT(*) AS outreach FROM buyers WHERE deal_id = ? AND teaser_status = 'sent'
+    `).get(deal.id) as { outreach: number };
+
+    return { id: deal.id, name: deal.name, ndaSigned: ds, declined: dd, redlined: dr, noResponse: dnr, emailsSent: des, cimSent: dcs, outreach: dor };
   });
 
-  return NextResponse.json({ stats: { ndaSigned, declined, redlined, noResponse, emailsSent, cimSent }, deals: dealRows });
+  return NextResponse.json({ stats: { ndaSigned, declined, redlined, noResponse, emailsSent, cimSent, outreach }, deals: dealRows });
 }

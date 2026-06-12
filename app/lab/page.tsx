@@ -63,7 +63,7 @@ function ScoreBar({ label, score, max, color }: { label: string; score: number; 
 const inp: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8,
   border: `1px solid ${COLORS.border}`, fontSize: 13, fontFamily: 'inherit',
-  background: '#fff', outline: 'none',
+  background: '#fff', color: COLORS.text, outline: 'none',
 };
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -93,7 +93,7 @@ export default function LabPage() {
   const maxScore = result ? Math.max(result.scores.nda_signed, result.scores.redlined, result.scores.declined, 1) : 1;
 
   return (
-    <div style={{ padding: '28px 32px', background: COLORS.bg, minHeight: '100vh' }}>
+    <div style={{ padding: '28px 32px', background: COLORS.bg, minHeight: '100vh', color: COLORS.text }}>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ fontSize: 30, fontWeight: 700, color: COLORS.navy, margin: '0 0 4px' }}>Lab</h1>
         <p style={{ fontSize: 13, color: COLORS.muted, margin: 0 }}>Paste any email to see exactly how the classifier scores it.</p>

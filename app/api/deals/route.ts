@@ -6,7 +6,8 @@ export const GET = withAuth(async (_req: NextRequest, db: Database.Database) => 
   const deals = db.prepare('SELECT * FROM deals ORDER BY created_at DESC').all() as Record<string, unknown>[];
   const buyers = db.prepare(`
     SELECT b.*,
-      (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject
+      (SELECT subject FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject,
+      (SELECT has_attachment FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_has_attachment
     FROM buyers b
   `).all() as Record<string, unknown>[];
 

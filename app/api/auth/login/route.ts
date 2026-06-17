@@ -20,11 +20,12 @@ const GENERIC_ERROR = 'Invalid username or password.';
 export async function POST(req: NextRequest) {
   ensureSeeded();
 
-  // IP for rate limiting — trust x-forwarded-for only in production behind a proxy
-  const ip =
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-    req.headers.get('x-real-ip') ??
-    '127.0.0.1';
+  // Only trust x-forwarded-for in production (where a real reverse proxy sets it).
+  // In dev anyone can spoof this header, which would defeat the rate limiter.
+  const isProd = process.env.NODE_ENV === 'production';
+  const ip = isProd
+    ? (req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? req.headers.get('x-real-ip') ?? '127.0.0.1')
+    : '127.0.0.1';
 
   // Rate limit check
   if (isRateLimited(ip)) {
@@ -77,7 +78,6 @@ export async function POST(req: NextRequest) {
   const token = createSession(user.id, ip);
   recordAttempt(ip, true);
 
-  const isProd = process.env.NODE_ENV === 'production';
   const res = NextResponse.json({ ok: true });
 
   res.cookies.set('session', token, {

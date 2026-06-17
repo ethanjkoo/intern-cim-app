@@ -638,7 +638,7 @@ export default function Home() {
       showToast('Re-attach the NDA in Upload Docs before resending.', false);
       return;
     }
-    const noReply = buyers.filter(b => !b.replyType && b.teaserStatus === 'sent');
+    const noReply = buyers.filter(b => !b.replyType && !b.lastReplyAt && b.teaserStatus === 'sent');
     if (noReply.length === 0) return;
     setResendingAll(true);
     const dealId = activeDeal?.id ?? 0;
@@ -686,6 +686,7 @@ export default function Home() {
       const data = await res.json();
       if (data.success) {
         setRedlineFile(null);
+        setModal(null);
         showToast(`Redlines ${decision === 'accept' ? 'accepted' : 'declined'} — reply sent to ${buyer.name}`, true);
         if (decision === 'accept' && buyer.id) moveBuyer(buyer.id, 'signed', false);
       } else {
@@ -910,7 +911,7 @@ export default function Home() {
 
                     <div style={{ marginBottom: 10 }}>
                       <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.navy, lineHeight: 1.2, fontFamily: "var(--font-geist-sans), sans-serif" }}>{deal.name}</div>
-                      <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>{deal.createdAt} · {deal.buyers.length} buyers</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 2 }}>{deal.createdAt} · {deal.buyers.length} {deal.buyers.length === 1 ? 'buyer' : 'buyers'}</div>
                     </div>
                     <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
                       {deal.buyers.length === 0 && <span style={{ fontSize: 11, color: COLORS.muted }}>No buyers added yet</span>}
@@ -933,7 +934,7 @@ export default function Home() {
                     <div style={{ width: 90, flexShrink: 0, background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', paddingLeft: 20 }}>
                       {deal.logo
                         ? <img src={deal.logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        : <span className="deal-emoji" style={{ fontSize: 130, lineHeight: 1, userSelect: 'none', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.15))' }}>{deal.emoji}</span>
+                        : <span className="deal-emoji" style={{ fontSize: 100, lineHeight: 1, userSelect: 'none', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.15))' }}>{deal.emoji}</span>
                       }
                     </div>
                   )}
@@ -980,7 +981,7 @@ export default function Home() {
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {[
                   { label: 'Buyers',   value: buyers.length,                                                      color: COLORS.navy,  bg: '#e8eef7' },
-                  { label: 'Signed',   value: buyers.filter(b => b.ndaStatus === 'signed').length,                color: '#065f46',     bg: '#d1fae5' },
+                  { label: 'Signed',   value: buyers.filter(b => b.replyType === 'signed' || b.ndaStatus === 'signed').length, color: '#065f46', bg: '#d1fae5' },
                   { label: 'Declined', value: buyers.filter(b => b.ndaStatus === 'declined').length,              color: '#991b1b',     bg: '#fef2f2' },
                   { label: 'CIM',      value: buyers.filter(b => b.cimStatus === 'sent').length,                  color: '#5b21b6',     bg: '#ede9fe' },
                   { label: 'Pending',  value: buyers.filter(b => b.ndaStatus === 'none' && b.teaserStatus !== 'not_interested').length, color: '#92400e', bg: '#fef3c7' },
@@ -1337,7 +1338,7 @@ export default function Home() {
                     <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.muted, marginBottom: 2 }}>Added ({buyers.length})</div>
                     {buyers.map((b, i) => (
                       <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.border}` }}>
-                        <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                        <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{(b.name || '?')[0].toUpperCase()}</div>
                         <div style={{ flex: 1 }}>
                           <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{b.name}</div>
                           <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
@@ -1418,7 +1419,7 @@ export default function Home() {
                     <div key={i} onClick={() => { if (alreadySent) return; setTeaserSelected(prev => { const next = new Set(prev); if (next.has(b.email)) next.delete(b.email); else next.add(b.email); return next; }); }}
                       style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '7px 10px', borderRadius: 8, marginBottom: 2, cursor: alreadySent ? 'default' : 'pointer', opacity: alreadySent ? 0.55 : 1, background: checked ? '#eff6ff' : '#f8fafc', border: `1px solid ${checked ? '#bfdbfe' : COLORS.border}` }}>
                       <input type="checkbox" checked={checked} readOnly disabled={alreadySent} style={{ width: 14, height: 14, accentColor: COLORS.accent, flexShrink: 0, cursor: alreadySent ? 'default' : 'pointer', pointerEvents: 'none' }} />
-                      <div style={{ width: 26, height: 26, borderRadius: 6, background: alreadySent ? '#cbd5e1' : checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+                      <div style={{ width: 26, height: 26, borderRadius: 6, background: alreadySent ? '#cbd5e1' : checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{(b.name || '?')[0].toUpperCase()}</div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ fontWeight: alreadySent ? 500 : 600, color: alreadySent ? COLORS.muted : COLORS.text }}>{b.name}</span>
                         {b.company && <span style={{ color: COLORS.muted, marginLeft: 6 }}>{b.company}</span>}
@@ -1444,13 +1445,17 @@ export default function Home() {
             </div>
           )}
 
-          {/* Step 3 — Tracking kanban (automatic) */}
-          {step === 3 && dealMode === 'automatic' && (
+          {/* Step 3/2 — Tracking kanban (automatic and hybrid) */}
+          {((step === 3 && dealMode === 'automatic') || (step === 2 && dealMode === 'hybrid')) && (
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
                 <div>
                   <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.navy }}>Tracking</div>
-                  <div style={{ fontSize: 12, color: COLORS.muted }}>Track buyer responses — emails trigger via Zoho</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>
+                    {dealMode === 'automatic'
+                      ? 'Track buyer responses — emails trigger via Zoho'
+                      : 'Sync replies from Zoho — send emails directly in Zoho with the deal name in the subject'}
+                  </div>
                 </div>
                 <button onClick={syncReplies} disabled={isSyncing}
                   style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '7px 14px', borderRadius: 8, border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text, cursor: isSyncing ? 'not-allowed' : 'pointer', opacity: isSyncing ? 0.6 : 1, fontWeight: 600 }}>
@@ -1468,7 +1473,7 @@ export default function Home() {
                       onDrop={e => { e.preventDefault(); const drag = dragBuyerRef.current; if (drag && drag.sourceBucket !== col.bucket) moveBuyer(drag.buyerId, col.bucket); setDragOverBucket(null); }}
                     >
                       <ColHeader text={col.label} count={colBuyers.length} color={col.color} bg={col.bg}
-                        action={col.bucket === 'noReply' && colBuyers.length > 0 ? (
+                        action={dealMode === 'automatic' && col.bucket === 'noReply' && colBuyers.length > 0 ? (
                           <button onClick={() => { if (!teaserFile) { showToast('Re-attach the teaser file first — go back to Upload Docs.', false); return; } setModal({ type: 'resend_all_confirm' }); }}
                             disabled={resendingAll}
                             style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>
@@ -1488,6 +1493,7 @@ export default function Home() {
                                   onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
                                   onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
                                   onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
+                                  hideEmailActions={dealMode === 'hybrid'}
                                 />
                               </div>
                             ))
@@ -1498,61 +1504,8 @@ export default function Home() {
                 })}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <button onClick={() => setStep(2)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
-                <button onClick={() => setStep(4)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
-              </div>
-            </div>
-          )}
-
-          {/* Step 2 — Tracking kanban (hybrid) */}
-          {step === 2 && dealMode === 'hybrid' && (
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1.25rem' }}>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.navy }}>Tracking</div>
-                  <div style={{ fontSize: 12, color: COLORS.muted }}>Sync replies from Zoho — send emails directly in Zoho with the deal name in the subject</div>
-                </div>
-                <button onClick={syncReplies} disabled={isSyncing}
-                  style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '7px 14px', borderRadius: 8, border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text, cursor: isSyncing ? 'not-allowed' : 'pointer', opacity: isSyncing ? 0.6 : 1, fontWeight: 600 }}>
-                  {isSyncing ? <><Spinner />Syncing…</> : '↩ Sync Replies'}
-                </button>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr 1fr', gap: 14, alignItems: 'flex-start', marginBottom: '1.25rem' }}>
-                {KANBAN_COLS.map(col => {
-                  const colBuyers = bucketBuyers[col.bucket];
-                  return (
-                    <div key={col.bucket}
-                      style={{ minWidth: 0, borderRadius: 10, padding: 3, border: `2px ${dragOverBucket === col.bucket ? 'dashed' : 'solid'} ${dragOverBucket === col.bucket ? col.dropBorder : 'transparent'}`, transition: 'border-color 0.15s, background 0.15s', background: dragOverBucket === col.bucket ? `${col.cardBg}88` : 'transparent' }}
-                      onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOverBucket !== col.bucket) setDragOverBucket(col.bucket); }}
-                      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverBucket(null); }}
-                      onDrop={e => { e.preventDefault(); const drag = dragBuyerRef.current; if (drag && drag.sourceBucket !== col.bucket) moveBuyer(drag.buyerId, col.bucket); setDragOverBucket(null); }}
-                    >
-                      <ColHeader text={col.label} count={colBuyers.length} color={col.color} bg={col.bg} />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 440, overflowY: 'auto', paddingRight: 2 }}>
-                        {colBuyers.length === 0
-                          ? <NdaEmpty msg={col.empty} />
-                          : colBuyers.map(({ b, i }) => (
-                              <div key={i} style={{ flexShrink: 0 }}>
-                                <BuyerCard b={b} i={i} bg={col.cardBg} border={col.cardBorder} avatarBg={col.avatarBg} bucket={col.bucket}
-                                  draggingBuyerId={draggingBuyerId} movingBuyer={movingBuyer} dragBuyerRef={dragBuyerRef}
-                                  onResend={openResend} onCompose={openCompose} onOpenRedlineModal={openRedlineModal}
-                                  onViewEmailChain={openEmailChain}
-                                  onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
-                                  onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
-                                  onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
-                                  hideEmailActions
-                                />
-                              </div>
-                            ))
-                        }
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <button onClick={() => setStep(1)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
-                <button onClick={() => setStep(3)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
+                <button onClick={() => setStep(dealMode === 'automatic' ? 2 : 1)} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
+                <button onClick={() => setStep(dealMode === 'automatic' ? 4 : 3)} style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: 'pointer', fontWeight: 600 }}>View Summary →</button>
               </div>
             </div>
           )}
@@ -1695,7 +1648,7 @@ export default function Home() {
                 {[
                   { label: 'Total Buyers',   value: buyers.length,                                       bg: '#f8fafc', color: COLORS.navy },
                   { label: 'CIM Delivered',  value: buyers.filter(b => b.cimStatus === 'sent').length,   bg: '#ede9fe', color: '#5b21b6' },
-                  { label: 'NDA Signed',     value: signedBuyers.length,                                 bg: '#d1fae5', color: '#065f46' },
+                  { label: 'NDA Signed',     value: signedBuyers.length + cimSentBuyers.length,          bg: '#d1fae5', color: '#065f46' },
                   { label: 'Redlined',       value: redlinedBuyers.length,                               bg: '#dbeafe', color: '#1e40af' },
                   { label: 'Declined',       value: declinedBuyers.length,                               bg: '#fef2f2', color: '#991b1b' },
                   { label: 'Awaiting Reply', value: noReplyBuyers.length,                                bg: '#fef3c7', color: '#92400e' },

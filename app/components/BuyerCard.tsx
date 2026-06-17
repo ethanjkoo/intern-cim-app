@@ -85,7 +85,7 @@ export default function BuyerCard({
         onDragEnd={() => { dragBuyerRef.current = null; onSetDraggingBuyerId(null); onSetDragOverBucket(null); }}
         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', cursor: b.id ? 'grab' : 'default', background: 'rgba(0,0,0,0.025)', borderBottom: `1px solid ${border}`, userSelect: 'none' }}>
         <span style={{ color: '#d1d5db', fontSize: 11, lineHeight: 1, flexShrink: 0 }}>⠿</span>
-        <div style={{ width: 28, height: 28, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+        <div style={{ width: 28, height: 28, borderRadius: 7, background: avatarBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{(b.name || '?')[0].toUpperCase()}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
             {b.name}

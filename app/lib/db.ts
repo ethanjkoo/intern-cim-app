@@ -163,3 +163,14 @@ export function getSetting<T>(db: Database.Database, key: string, fallback: T): 
   if (!row) return fallback;
   try { return { ...(fallback as object), ...JSON.parse(row.value) } as T; } catch { return fallback; }
 }
+
+// Buyers for a deal, each annotated with the subject/attachment flag of their most
+// recent inbound email. Shared by the deal GET/PUT routes so the shape stays in sync.
+export function getBuyersWithLastReply(db: Database.Database, dealId: number | string) {
+  return db.prepare(`
+    SELECT b.*,
+      (SELECT subject        FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject,
+      (SELECT has_attachment FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_has_attachment
+    FROM buyers b WHERE b.deal_id = ?
+  `).all(dealId);
+}

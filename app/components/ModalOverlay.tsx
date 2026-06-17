@@ -363,9 +363,11 @@ export default function ModalOverlay({ ctx }: { ctx: ModalCtx }) {
     const redlineFileInputId = 'redline-file-input';
     const handleSend = async () => {
       ctx.setRedlineConfirmSending(true);
-      setModal(null);
-      await ctx.onReplyToRedline(buyerIndex, decision);
-      ctx.setRedlineConfirmSending(false);
+      try {
+        await ctx.onReplyToRedline(buyerIndex, decision);
+      } finally {
+        ctx.setRedlineConfirmSending(false);
+      }
     };
     return (
       <div style={overlayStyle} onClick={() => { if (!isSending) setModal(null); }}>
@@ -422,7 +424,7 @@ export default function ModalOverlay({ ctx }: { ctx: ModalCtx }) {
   }
 
   if (modal.type === 'resend_all_confirm') {
-    const noReplyBuyerList = ctx.buyers.filter(b => !b.replyType && b.teaserStatus === 'sent');
+    const noReplyBuyerList = ctx.buyers.filter(b => !b.replyType && !b.lastReplyAt && b.teaserStatus === 'sent');
     const { subject, body } = ctx.resolveTemplate('teaser');
     const previewSubject = `Follow-Up: ${subject}`;
     return (

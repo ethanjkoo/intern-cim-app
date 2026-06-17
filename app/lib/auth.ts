@@ -34,13 +34,18 @@ export function validateLoginInput(username: string, password: string): string |
 
 export function createSession(userId: number, ip: string): string {
   const db = getDb();
+  // Opportunistic cleanup on a low-frequency path (login). Without this, sessions,
+  // login_attempts, and email_quota grow unbounded for the life of the database.
+  purgeExpiredAuthRows(db);
   const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + SESSION_HOURS * 60 * 60 * 1000).toISOString();
+  // Use SQLite datetime math to keep format consistent with datetime('now') comparisons.
+  const expiresAt = db.prepare(`SELECT datetime('now', '+${SESSION_HOURS} hours') as t`).get() as { t: string };
+  const expiresAtStr = expiresAt.t;
 
   db.prepare(`
     INSERT INTO sessions (token, user_id, expires_at, ip_address)
     VALUES (?, ?, ?, ?)
-  `).run(token, userId, expiresAt, ip);
+  `).run(token, userId, expiresAtStr, ip);
 
   db.prepare(`UPDATE users SET last_login = datetime('now') WHERE id = ?`).run(userId);
 
@@ -66,18 +71,28 @@ export function deleteSession(token: string): void {
   getDb().prepare('DELETE FROM sessions WHERE token = ?').run(token);
 }
 
+// Reap expired/aged rows so auth tables don't grow without bound.
+// login_attempts only matters within RATE_WINDOW_MINUTES; keep a 1-day buffer.
+// email_quota is keyed by day and only today's row is read; keep a week for ad-hoc review.
+export function purgeExpiredAuthRows(db = getDb()): void {
+  db.prepare(`DELETE FROM sessions WHERE expires_at <= datetime('now')`).run();
+  db.prepare(`DELETE FROM login_attempts WHERE attempted_at < datetime('now', '-1 day')`).run();
+  db.prepare(`DELETE FROM email_quota WHERE date < date('now', '-7 days')`).run();
+}
+
 // --- Rate limiting ---
 
 export function isRateLimited(ip: string): boolean {
   const db = getDb();
-  const windowStart = new Date(
-    Date.now() - RATE_WINDOW_MINUTES * 60 * 1000
-  ).toISOString();
-
+  // SQLite datetime() stores "YYYY-MM-DD HH:MM:SS" (space, no T/Z).
+  // JS toISOString() produces "YYYY-MM-DDTHH:MM:SS.mmmZ" — space < T in ASCII
+  // so the ISO string always compares as GREATER than stored values, making the
+  // window query return 0 and the limiter never fire. Use SQLite's own now math.
   const row = db.prepare(`
     SELECT COUNT(*) as count FROM login_attempts
-    WHERE ip = ? AND success = 0 AND attempted_at > ?
-  `).get(ip, windowStart) as { count: number };
+    WHERE ip = ? AND success = 0
+      AND attempted_at > datetime('now', ? || ' minutes')
+  `).get(ip, `-${RATE_WINDOW_MINUTES}`) as { count: number };
 
   return row.count >= MAX_ATTEMPTS;
 }
@@ -110,15 +125,20 @@ export function getSessionUser(req: NextRequest): { id: number; username: string
 
 // --- Route handler wrapper ---
 
-export function withAuth(
-  handler: (req: NextRequest, db: Database.Database) => Promise<NextResponse>,
+// Wraps a route handler with the standard auth check + error envelope.
+// The generic `ctx` carries Next.js route context (e.g. `{ params }` for dynamic
+// segments), so dynamic routes can use this wrapper too instead of re-implementing
+// the auth/try-catch boilerplate. Errors are logged before being flattened to a 500.
+export function withAuth<C = unknown>(
+  handler: (req: NextRequest, db: Database.Database, ctx: C) => Promise<NextResponse>,
   errMsg = 'Internal server error',
 ) {
-  return async (req: NextRequest): Promise<NextResponse> => {
+  return async (req: NextRequest, ctx: C): Promise<NextResponse> => {
     if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     try {
-      return await handler(req, getDb());
-    } catch {
+      return await handler(req, getDb(), ctx);
+    } catch (err) {
+      console.error(`[withAuth] ${errMsg}:`, err);
       return NextResponse.json({ error: errMsg }, { status: 500 });
     }
   };

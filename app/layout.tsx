@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Ardent CIM Pipeline",
+  title: "CIM Pipeline",
   description: "CIM Deal Pipeline — Ardent Advisory Group",
 };
 
@@ -48,7 +48,7 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body>
+      <body suppressHydrationWarning>
         <TemplatesProvider>
           {isPublicPath ? children : (
             <>

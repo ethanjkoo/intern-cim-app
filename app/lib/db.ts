@@ -128,6 +128,21 @@ function initializeSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_email_events_deal ON email_events(deal_id);
     CREATE INDEX IF NOT EXISTS idx_email_events_buyer ON email_events(buyer_id);
     CREATE INDEX IF NOT EXISTS idx_email_events_buyer_dir_time ON email_events(buyer_id, direction, received_at DESC);
+
+    CREATE TABLE IF NOT EXISTS transcripts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      buyer_id INTEGER NOT NULL,
+      deal_id INTEGER NOT NULL,
+      title TEXT DEFAULT '',
+      content TEXT NOT NULL,
+      source TEXT DEFAULT 'manual',     -- 'manual' now; external service name later
+      external_id TEXT DEFAULT '',      -- future external-service reference
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (buyer_id) REFERENCES buyers(id) ON DELETE CASCADE,
+      FOREIGN KEY (deal_id)  REFERENCES deals(id)  ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_transcripts_buyer ON transcripts(buyer_id);
   `);
 
   // Safe column migration for email_events (for installs before has_attachment was added)
@@ -170,7 +185,8 @@ export function getBuyersWithLastReply(db: Database.Database, dealId: number | s
   return db.prepare(`
     SELECT b.*,
       (SELECT subject        FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_subject,
-      (SELECT has_attachment FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_has_attachment
+      (SELECT has_attachment FROM email_events WHERE buyer_id = b.id AND direction = 'in' ORDER BY received_at DESC LIMIT 1) AS last_reply_has_attachment,
+      (SELECT COUNT(*)       FROM transcripts WHERE buyer_id = b.id) AS transcript_count
     FROM buyers b WHERE b.deal_id = ?
   `).all(dealId);
 }

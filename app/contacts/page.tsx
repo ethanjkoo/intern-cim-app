@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
+import { COLORS } from '../lib/colors';
 
 type Contact = {
   id: string;
@@ -10,10 +11,10 @@ type Contact = {
   module: string;
 };
 
-const NAVY = '#0a1f3d';
-const BORDER = '#e2e8f0';
-const MUTED = '#64748b';
-const BG = '#f0f2f7';
+const NAVY = COLORS.navy;
+const BORDER = COLORS.border;
+const MUTED = COLORS.muted;
+const BG = COLORS.bg;
 
 const INDUSTRIES = [
   'Aerospace & Defense', 'Agriculture', 'Automotive', 'Business Services',
@@ -59,7 +60,10 @@ export default function ContactsPage() {
     }
   };
 
-  useEffect(() => { fetchContacts(1, '', '', false); }, []);
+  useEffect(() => {
+    fetchContacts(1, '', '', false);
+    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+  }, []);
 
   const handleSearch = (value: string) => {
     setSearch(value);
@@ -85,7 +89,7 @@ export default function ContactsPage() {
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
           <div>
-            <h1 style={{ fontSize: 30, fontWeight: 700, color: NAVY, margin: '0 0 4px' }}>Zoho Contacts</h1>
+            <h1 style={{ fontSize: 30, fontWeight: 700, color: NAVY, margin: '0 0 4px' }}>Contacts</h1>
             <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
               {loading ? 'Loading…' : error ? 'Could not load contacts' : (
                 <>Showing {contacts.length} contacts{hasMore ? ' — more available' : ''}</>

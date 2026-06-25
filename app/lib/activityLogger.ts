@@ -18,6 +18,8 @@ export const ActivityAction = {
   EMAIL_SYNC_CLASSIFIED: 'email_sync_classified',
   EMAIL_SYNC_DOMAIN_EXP: 'email_sync_domain_expansion',
   SYNC_COMPLETED:        'sync_completed',
+  TRANSCRIPT_ADDED:      'transcript_added',
+  TRANSCRIPT_DELETED:    'transcript_deleted',
 } as const;
 
 export type ActivityAction = typeof ActivityAction[keyof typeof ActivityAction];

@@ -1,10 +1,11 @@
 'use client';
 import { useState, useEffect, useMemo } from 'react';
+import { COLORS } from '../lib/colors';
 
-const NAVY   = '#0a1f3d';
-const BORDER = '#e2e8f0';
-const MUTED  = '#64748b';
-const BG     = '#f0f2f7';
+const NAVY   = COLORS.navy;
+const BORDER = COLORS.border;
+const MUTED  = COLORS.muted;
+const BG     = COLORS.bg;
 
 type Deal = { id: number; name: string; stage: string };
 

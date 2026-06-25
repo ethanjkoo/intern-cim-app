@@ -95,7 +95,7 @@ export default function AddBuyersStep({
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1rem' }}>
         <div>
           <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.navy }}>Add Buyers</div>
-          <div style={{ fontSize: 12, color: COLORS.muted }}>{dealMode === 'manual' ? 'Import from Zoho CRM, a Campaigns list, or upload a file' : 'Import from Zoho CRM or a Campaigns list'}</div>
+          <div style={{ fontSize: 12, color: COLORS.muted }}>{dealMode === 'manual' ? 'Import from Zoho CRM, a Campaigns list, or upload a file' : 'Import or use a Campaigns list'}</div>
         </div>
       </div>
 
@@ -235,7 +235,7 @@ export default function AddBuyersStep({
           <div style={{ fontSize: 12, fontWeight: 600, color: COLORS.muted, marginBottom: 2 }}>Added ({buyers.length})</div>
           {buyers.map((b, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.border}` }}>
-              <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+              <div style={{ width: 34, height: 34, borderRadius: 8, background: COLORS.navy, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{(b.name || '?')[0].toUpperCase()}</div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy }}>{b.name}</div>
                 <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>

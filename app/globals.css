@@ -151,6 +151,9 @@ select:focus {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important;
 }
 
+/* ── Spinner rotation (global so Spinner animates on every route, incl. loading states) ── */
+@keyframes spin { to { transform: rotate(360deg); } }
+
 /* ── Modal entrance animation ── */
 @keyframes modal-in {
   from {

@@ -160,8 +160,6 @@ export default function LoginPage() {
           Unauthorised access is prohibited.
         </p>
       </div>
-
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </main>
   );
 }

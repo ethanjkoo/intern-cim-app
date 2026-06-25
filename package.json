@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:classifier": "npx tsx bin/test-classifier.ts"
+    "test:classifier": "npx tsx bin/test-classifier.ts",
+    "test:transcripts": "npx tsx bin/stress-transcripts.ts",
+    "seed:deal": "npx tsx bin/seed-deal.ts"
   },
   "dependencies": {
     "@types/better-sqlite3": "^7.6.13",

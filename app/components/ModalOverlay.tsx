@@ -1,9 +1,11 @@
 'use client';
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { COLORS } from '../lib/colors';
 import Spinner from './Spinner';
 import type { Modal, Buyer, Deal } from '../types';
 import type { Templates, Company } from '../lib/defaultSettings';
+import { fileToText } from '../lib/clientApi';
 
 type ChainEvent = {
   id: number;
@@ -52,6 +54,7 @@ export type ModalCtx = {
   onGoToNdaTracking: () => void;
   onSelectMode: (mode: 'automatic' | 'manual' | 'hybrid') => void;
   resolveTemplate: (type: keyof Templates, bName?: string) => { subject: string; body: string };
+  onTranscriptCountChange?: (buyerId: number, count: number) => void;
 };
 
 export default function ModalOverlay({ ctx }: { ctx: ModalCtx }) {
@@ -251,9 +254,9 @@ export default function ModalOverlay({ ctx }: { ctx: ModalCtx }) {
           </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
             <button onClick={() => setModal(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>Cancel</button>
-            <a href="/settings?tab=templates" style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}>
+            <Link href="/settings?tab=templates" style={{ background: COLORS.navy, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 13, cursor: 'pointer', fontWeight: 600, textDecoration: 'none' }}>
               Go to Settings →
-            </a>
+            </Link>
           </div>
         </div>
       </div>
@@ -423,6 +426,16 @@ export default function ModalOverlay({ ctx }: { ctx: ModalCtx }) {
     return <EmailChainModal buyer={ctx.buyers[modal.buyerIndex]} onClose={() => setModal(null)} />;
   }
 
+  if (modal.type === 'transcripts') {
+    return (
+      <TranscriptsModal
+        buyer={ctx.buyers[modal.buyerIndex]}
+        onClose={() => setModal(null)}
+        onCountChange={ctx.onTranscriptCountChange}
+      />
+    );
+  }
+
   if (modal.type === 'resend_all_confirm') {
     const noReplyBuyerList = ctx.buyers.filter(b => !b.replyType && !b.lastReplyAt && b.teaserStatus === 'sent');
     const { subject, body } = ctx.resolveTemplate('teaser');
@@ -553,6 +566,144 @@ function EmailChainModal({ buyer, onClose }: { buyer: Buyer; onClose: () => void
                   {bodyText && (
                     <div style={{ fontSize: 12, color: '#374151', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '8px 10px', marginTop: 6, whiteSpace: 'pre-wrap', maxHeight: 200, overflowY: 'auto', lineHeight: 1.5 }}>
                       {bodyText}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type TranscriptRow = {
+  id: number;
+  buyer_id: number;
+  deal_id: number;
+  title: string;
+  content: string;
+  source: string;
+  created_at: string;
+};
+
+const TRANSCRIPT_INPUT_ID = 'transcript-file-input';
+
+function TranscriptsModal({ buyer, onClose, onCountChange }: { buyer: Buyer; onClose: () => void; onCountChange?: (buyerId: number, count: number) => void }) {
+  const [transcripts, setTranscripts] = useState<TranscriptRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [openId, setOpenId] = useState<number | null>(null);
+
+  const reportCount = (rows: TranscriptRow[]) => {
+    if (buyer?.id != null && onCountChange) onCountChange(buyer.id, rows.length);
+  };
+
+  const load = () => {
+    if (!buyer?.id) return;
+    fetch(`/api/buyers/${buyer.id}/transcripts`)
+      .then(r => r.json())
+      .then(d => { const rows: TranscriptRow[] = d.transcripts ?? []; setTranscripts(rows); reportCount(rows); })
+      .catch(() => setError('Failed to load transcripts'))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buyer?.id]);
+
+  const handleFile = async (file: File) => {
+    if (!buyer?.id) return;
+    setError('');
+    setUploading(true);
+    try {
+      const content = await fileToText(file);
+      if (!content.trim()) { setError('That file is empty.'); return; }
+      const title = file.name.replace(/\.[^.]+$/, '');
+      const res = await fetch(`/api/buyers/${buyer.id}/transcripts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, content }),
+      });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); setError(d.error || 'Failed to save transcript'); return; }
+      const { transcript } = await res.json();
+      setTranscripts(prev => { const next = [transcript as TranscriptRow, ...prev]; reportCount(next); return next; });
+      setOpenId((transcript as TranscriptRow).id);
+    } catch {
+      setError('Could not read that file.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    const res = await fetch(`/api/transcripts/${id}`, { method: 'DELETE' });
+    if (!res.ok) { setError('Failed to delete transcript'); return; }
+    setTranscripts(prev => { const next = prev.filter(t => t.id !== id); reportCount(next); return next; });
+    if (openId === id) setOpenId(null);
+  };
+
+  const overlayStyle: React.CSSProperties = {
+    position: 'fixed', inset: 0, background: 'rgba(10,31,61,0.6)',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem',
+    backdropFilter: 'blur(4px)',
+  };
+
+  const formatDate = (s: string) => {
+    if (!s) return '—';
+    const d = new Date(s.includes('Z') || s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
+    return isNaN(d.getTime()) ? s : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  };
+
+  return (
+    <div style={overlayStyle} onClick={onClose}>
+      <div className="modal-enter" style={{ background: COLORS.white, borderRadius: 16, padding: '1.75rem', width: '100%', maxWidth: 640, maxHeight: '80vh', overflowY: 'auto', boxShadow: '0 25px 80px rgba(10,31,61,0.25)', border: `1px solid ${COLORS.border}` }}
+        onClick={e => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: COLORS.navy }}>Transcripts</div>
+            <div style={{ fontSize: 12, color: COLORS.muted }}>{buyer?.name} &lt;{buyer?.email}&gt;</div>
+          </div>
+          <button onClick={onClose} className="modal-close-btn">✕</button>
+        </div>
+
+        <div style={{ marginBottom: '1rem' }}>
+          <div onClick={() => { if (!uploading) document.getElementById(TRANSCRIPT_INPUT_ID)?.click(); }}
+            style={{ border: '2px dashed #cbd5e1', borderRadius: 8, padding: '12px 14px', cursor: uploading ? 'wait' : 'pointer', background: '#fafafa', display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: COLORS.muted }}>
+            <span>{uploading ? '…' : '+'}</span>
+            <span>{uploading ? 'Reading file…' : 'Attach a transcript (.txt, .vtt, .srt)'}</span>
+            <input id={TRANSCRIPT_INPUT_ID} type="file" accept=".txt,.vtt,.srt,text/plain" style={{ display: 'none' }}
+              onChange={e => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = ''; }} />
+          </div>
+        </div>
+
+        {error && <div style={{ fontSize: 12, color: '#dc2626', marginBottom: '0.75rem' }}>{error}</div>}
+
+        {loading && <div style={{ textAlign: 'center', padding: '2rem', fontSize: 13, color: COLORS.muted }}>Loading…</div>}
+        {!loading && transcripts.length === 0 && (
+          <div style={{ textAlign: 'center', padding: '2rem', fontSize: 13, color: COLORS.muted }}>No transcripts attached yet.</div>
+        )}
+        {!loading && transcripts.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {transcripts.map(t => {
+              const isOpen = openId === t.id;
+              return (
+                <div key={t.id} style={{ background: '#f8fafc', border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: '10px 14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button onClick={() => setOpenId(isOpen ? null : t.id)}
+                      style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.navy, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title || '(untitled)'}</div>
+                      <div style={{ fontSize: 11, color: COLORS.muted }}>{t.source} · {formatDate(t.created_at)}</div>
+                    </button>
+                    <button onClick={() => setOpenId(isOpen ? null : t.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: COLORS.muted, fontSize: 12 }}>{isOpen ? 'Hide' : 'View'}</button>
+                    <button onClick={() => handleDelete(t.id)} title="Delete transcript" style={{ background: 'none', border: 'none', cursor: 'pointer', color: COLORS.muted, fontSize: 11, fontWeight: 600 }}>Delete</button>
+                  </div>
+                  {isOpen && (
+                    <div style={{ fontSize: 12, color: '#374151', background: COLORS.white, border: '1px solid #e2e8f0', borderRadius: 6, padding: '10px 12px', marginTop: 8, whiteSpace: 'pre-wrap', maxHeight: 360, overflowY: 'auto', lineHeight: 1.6, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
+                      {t.content}
                     </div>
                   )}
                 </div>

@@ -16,6 +16,17 @@ export type Buyer = {
   replyType?: 'signed' | 'redlined' | 'declined' | '';
   pinned?: boolean;
   hasNewReply?: boolean;
+  transcriptCount?: number;
+};
+
+export type Transcript = {
+  id: number;
+  buyerId: number;
+  dealId: number;
+  title: string;
+  content: string;
+  source: string;
+  createdAt: string;
 };
 
 export type CrmContact = {
@@ -55,4 +66,5 @@ export type Modal =
   | { type: 'redline_confirm'; buyerIndex: number; decision: 'accept' | 'decline' }
   | { type: 'resend_all_confirm' }
   | { type: 'email_chain'; buyerIndex: number }
+  | { type: 'transcripts'; buyerIndex: number }
   | null;

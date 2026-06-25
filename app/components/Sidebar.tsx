@@ -1,5 +1,7 @@
 'use client';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { navGuard } from '../lib/navGuard';
 
 const NAV_ITEMS = [
   { label: 'Deals',        href: '/' },
@@ -12,6 +14,27 @@ const NAV_ITEMS = [
 
 export default function Sidebar() {
   const pathname = usePathname();
+
+  // Warn before leaving in-progress unsaved work (e.g. a new deal being built).
+  // Returns true if the navigation should be blocked.
+  const blockedByGuard = (e: React.MouseEvent) => {
+    if (navGuard.isDirty() && !confirm('You have an unsaved deal. Leave without saving?')) {
+      e.preventDefault();
+      return true;
+    }
+    return false;
+  };
+
+  const handleNewDeal = (e: React.MouseEvent) => {
+    if (blockedByGuard(e)) return;
+    // On the deals dashboard the page is already mounted — navigating would refresh
+    // the whole page. Signal the page to open a new deal in-place instead.
+    if (pathname === '/') {
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent('open-new-deal'));
+    }
+    // On another page, let the Link soft-navigate to /?new=true (no preventDefault).
+  };
 
   return (
     <aside style={{
@@ -27,38 +50,36 @@ export default function Sidebar() {
       zIndex: 100,
       fontFamily: "var(--font-geist-sans), sans-serif",
     }}>
-      {/* Logo with gradient accent line */}
-      <div style={{ padding: '20px 16px 16px', display: 'flex', flexDirection: 'column', gap: 0 }}>
-        <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <img src="/logo2.png" alt="AAG" style={{ height: 80, width: 'auto', objectFit: 'contain' }} />
-        </div>
-        <div style={{ height: 2, background: 'linear-gradient(135deg, #1e3a6e 0%, #0891b2 100%)', borderRadius: 1, marginTop: 12 }} />
+      {/* Logo removed for now — gradient accent line kept as top divider */}
+      <div style={{ padding: '20px 16px 16px' }}>
+        <div style={{ height: 2, background: 'linear-gradient(135deg, #1e3a6e 0%, #0891b2 100%)', borderRadius: 1 }} />
       </div>
 
       {/* Nav items */}
       <nav style={{ flex: 1, padding: '10px 10px 0' }}>
         {NAV_ITEMS.map(item => {
-          const active = item.href === '/' ? pathname === '/' : pathname === item.href;
+          const active = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
           return (
-            <a
+            <Link
               key={item.href}
               href={item.href}
+              onClick={blockedByGuard}
               className={`nav-link${active ? ' nav-link--active' : ''}`}
             >
               {item.label}
-            </a>
+            </Link>
           );
         })}
       </nav>
 
       {/* Bottom section */}
       <div style={{ padding: '12px 10px 16px', borderTop: '1px solid #f3f4f6' }}>
-        <a href="/?new=true" className="btn-new-deal">
+        <Link href="/?new=true" onClick={handleNewDeal} className="btn-new-deal">
           <svg width="13" height="13" viewBox="0 0 14 14" fill="none">
             <path d="M7 1v12M1 7h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
           </svg>
           New Deal
-        </a>
+        </Link>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8 }}>
           <div style={{ width: 28, height: 28, borderRadius: 7, background: 'linear-gradient(135deg, #1e3a6e 0%, #0891b2 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#fff', fontWeight: 700, flexShrink: 0 }}>E</div>

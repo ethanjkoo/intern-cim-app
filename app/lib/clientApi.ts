@@ -17,7 +17,17 @@ export function mapBuyer(b: Record<string, unknown>): Buyer {
     replyType: ((b.reply_type as string) || '') as Buyer['replyType'],
     pinned: !!(b.pinned as number),
     hasNewReply: !!(b.has_new_reply as number),
+    transcriptCount: (b.transcript_count as number) ?? 0,
   };
+}
+
+export async function fileToText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = reject;
+    reader.readAsText(file);
+  });
 }
 
 export async function fileToBase64(file: File): Promise<string> {

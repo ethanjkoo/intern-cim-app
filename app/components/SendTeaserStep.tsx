@@ -13,7 +13,7 @@ type Props = {
   quotaToday: number;
   activeDeal: Deal | null;
   teaserFile: File | null;
-  sendingTeaser: boolean;
+  ndaFile: File | null;
   resolveTemplate: (type: keyof Templates, bName?: string) => { subject: string; body: string };
   openCompose: (emailType: keyof Templates, buyerIndex: number, editOnly?: boolean) => void;
   setModal: (m: Modal) => void;
@@ -22,7 +22,7 @@ type Props = {
 
 export default function SendTeaserStep({
   buyers, teaserSelected, setTeaserSelected, draftTemplates,
-  zohoConnected, quotaToday, activeDeal, teaserFile, sendingTeaser,
+  zohoConnected, quotaToday, activeDeal, teaserFile, ndaFile,
   resolveTemplate, openCompose, setModal, onBack,
 }: Props) {
   return (
@@ -31,28 +31,28 @@ export default function SendTeaserStep({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div>
             <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.navy }}>Send Teaser</div>
-            <div style={{ fontSize: 12, color: COLORS.muted }}>Select buyers and send via Zoho ({buyers.length} total)</div>
+            <div style={{ fontSize: 12, color: COLORS.muted }}>Select buyers and send ({buyers.length} total)</div>
           </div>
         </div>
         <button onClick={() => setModal({ type: 'email_preview', emailType: 'teaser' })}
           style={{ fontSize: 12, padding: '7px 14px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.navy, fontWeight: 500 }}>
-          👁 Preview Email
+          Preview Email
         </button>
       </div>
       {!zohoConnected && (
         <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#991b1b', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>⚠️</span><span>Zoho not connected — emails won&apos;t send until credentials are configured in Settings.</span>
+          <span>Zoho not connected — emails won&apos;t send until credentials are configured in Settings.</span>
         </div>
       )}
       <div style={{ background: quotaToday >= 90 ? '#fef3c7' : '#f0fdf4', border: `1px solid ${quotaToday >= 90 ? '#fcd34d' : '#bbf7d0'}`, borderRadius: 10, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: quotaToday >= 90 ? '#92400e' : '#166534', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span>{quotaToday >= 90 ? '⚠️' : '📊'} <strong>{quotaToday} / 100</strong> emails sent today via Zoho</span>
+        <span><strong>{quotaToday} / 100</strong> emails sent today via Zoho</span>
         {teaserSelected.size + quotaToday > 100 && <span style={{ fontWeight: 600 }}>Sending {teaserSelected.size} would exceed the daily limit</span>}
       </div>
       <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', border: `1px solid ${COLORS.border}`, marginBottom: '1rem' }}>
         <div style={{ fontSize: 11, color: COLORS.muted, marginBottom: 6, textTransform: 'uppercase' as const, letterSpacing: 0.5, fontWeight: 600 }}>Email summary</div>
         <div style={{ fontSize: 12, color: COLORS.text, lineHeight: 1.8 }}>
           <div><strong>Subject:</strong> {resolveTemplate('teaser').subject}</div>
-          <div><strong>Attachment:</strong> 📎 {teaserFile?.name || activeDeal?.teaserFile}</div>
+          <div><strong>Attachments:</strong> {teaserFile?.name || activeDeal?.teaserFile}{(ndaFile?.name || activeDeal?.ndaFile) ? `, ${ndaFile?.name || activeDeal?.ndaFile}` : ''}</div>
           <div><strong>Recipients:</strong> {teaserSelected.size} of {buyers.filter(b => b.teaserStatus === 'pending').length} pending buyers selected</div>
         </div>
       </div>
@@ -73,7 +73,7 @@ export default function SendTeaserStep({
             <div key={i} onClick={() => { if (alreadySent) return; setTeaserSelected(prev => { const next = new Set(prev); if (next.has(b.email)) next.delete(b.email); else next.add(b.email); return next; }); }}
               style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text, padding: '7px 10px', borderRadius: 8, marginBottom: 2, cursor: alreadySent ? 'default' : 'pointer', opacity: alreadySent ? 0.55 : 1, background: checked ? '#eff6ff' : '#f8fafc', border: `1px solid ${checked ? '#bfdbfe' : COLORS.border}` }}>
               <input type="checkbox" checked={checked} readOnly disabled={alreadySent} style={{ width: 14, height: 14, accentColor: COLORS.accent, flexShrink: 0, cursor: alreadySent ? 'default' : 'pointer', pointerEvents: 'none' }} />
-              <div style={{ width: 26, height: 26, borderRadius: 6, background: alreadySent ? '#cbd5e1' : checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{b.name[0].toUpperCase()}</div>
+              <div style={{ width: 26, height: 26, borderRadius: 6, background: alreadySent ? '#cbd5e1' : checked ? COLORS.accent : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff', flexShrink: 0 }}>{(b.name || '?')[0].toUpperCase()}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ fontWeight: alreadySent ? 500 : 600, color: alreadySent ? COLORS.muted : COLORS.text }}>{b.name}</span>
                 {b.company && <span style={{ color: COLORS.muted, marginLeft: 6 }}>{b.company}</span>}

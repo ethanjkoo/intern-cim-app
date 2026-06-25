@@ -52,7 +52,7 @@ export default function DealSetupStep({
       <label style={{ fontSize: 12, color: COLORS.text, fontWeight: 600, display: 'block', marginBottom: 6 }}>Deal icon</label>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         {(dealEmoji || dealLogo) && (
-          <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#f1f5f9', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
+          <div style={{ width: 32, height: 32, borderRadius: 8, background: dealLogo ? '#fff' : '#e2e8f0', border: `1px solid ${COLORS.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, overflow: 'hidden', flexShrink: 0 }}>
             {dealLogo ? <img src={dealLogo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : dealEmoji}
           </div>
         )}
@@ -73,9 +73,9 @@ export default function DealSetupStep({
   if (dealMode === 'automatic') {
     const canProceed = !!dealName && !!(teaserFile || activeDeal?.teaserFile) && !!(cimFile || activeDeal?.cimFile) && !!(ndaFile || activeDeal?.ndaFile);
     const docs = [
-      { label: 'Teaser CIM', sublabel: 'initial outreach', id: 'teaser-input', file: teaserFile, setter: setTeaserFile, icon: '📄', existing: activeDeal?.teaserFile },
-      { label: 'NDA Template', sublabel: 'interested buyers', id: 'nda-input', file: ndaFile, setter: setNdaFile, icon: '🤝', existing: activeDeal?.ndaFile },
-      { label: 'Full CIM', sublabel: 'post-NDA', id: 'cim-input', file: cimFile, setter: setCimFile, icon: '📋', existing: activeDeal?.cimFile },
+      { label: 'Teaser CIM', sublabel: 'initial outreach', id: 'teaser-input', file: teaserFile, setter: setTeaserFile, existing: activeDeal?.teaserFile },
+      { label: 'NDA Template', sublabel: 'interested buyers', id: 'nda-input', file: ndaFile, setter: setNdaFile, existing: activeDeal?.ndaFile },
+      { label: 'Full CIM', sublabel: 'post-NDA', id: 'cim-input', file: cimFile, setter: setCimFile, existing: activeDeal?.cimFile },
     ];
     return (
       <div>
@@ -102,7 +102,6 @@ export default function DealSetupStep({
               style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', marginBottom: 6, borderRadius: 8,
                 border: `1px dashed ${doc.file ? COLORS.green : doc.existing ? '#f59e0b' : '#cbd5e1'}`,
                 background: doc.file ? '#f0fdf4' : doc.existing ? '#fffbeb' : '#fafafa', cursor: 'pointer' }}>
-              <span style={{ fontSize: 14 }}>{doc.file ? '✅' : doc.existing ? '📎' : doc.icon}</span>
               <span style={{ fontSize: 12, fontWeight: 600, color: COLORS.navy, flexShrink: 0 }}>{doc.label}</span>
               <span style={{ fontSize: 11, color: COLORS.muted, flexShrink: 0 }}>· {doc.sublabel}</span>
               <span style={{ fontSize: 11, flex: 1, textAlign: 'right', color: doc.file ? '#166534' : doc.existing ? '#92400e' : '#94a3b8', fontWeight: doc.file || doc.existing ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>
@@ -115,7 +114,7 @@ export default function DealSetupStep({
         </div>
 
         <div style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, padding: '8px 12px', marginBottom: '1.25rem', fontSize: 11, color: '#92400e' }}>
-          🔒 Documents are only sent when you explicitly trigger it
+          Documents are only sent when you explicitly trigger it
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button onClick={onNext} disabled={!canProceed}
@@ -131,7 +130,7 @@ export default function DealSetupStep({
     <div>
       <div style={{ marginBottom: '1.25rem' }}>
         <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.navy }}>Deal Setup</div>
-        <div style={{ fontSize: 12, color: COLORS.muted }}>{dealMode === 'hybrid' ? "Name your deal — you'll send via Zoho and sync replies here" : 'Name your deal and set a color or icon'}</div>
+        <div style={{ fontSize: 12, color: COLORS.muted }}>{dealMode === 'hybrid' ? "Name your deal — you'll send and sync replies here" : 'Name your deal and set a color or icon'}</div>
       </div>
 
       <div style={{ marginBottom: '1rem' }}>

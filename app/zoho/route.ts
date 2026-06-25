@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
     const body = await req.json();
-    const { emailType, buyer, dealId, dealName, subject, emailBody, filesBase64, fileNames, zohoRecordId, zohoModule, fresh } = body;
+    const { emailType, buyer, dealId, subject, emailBody, filesBase64, fileNames, zohoRecordId, zohoModule, fresh } = body;
 
     if (!emailType || !buyer?.email || !subject || !emailBody) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });

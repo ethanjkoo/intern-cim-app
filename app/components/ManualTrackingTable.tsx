@@ -89,7 +89,7 @@ export default function ManualTrackingTable({
               )}
               {filteredBuyers.length === 0 && buyers.length > 0 && (
                 <tr>
-                  <td colSpan={8} style={{ padding: '24px', textAlign: 'center', color: COLORS.muted, fontSize: 13 }}>No buyers match &ldquo;{trackingSearch}&rdquo;</td>
+                  <td colSpan={8} style={{ padding: '24px', textAlign: 'center', color: COLORS.muted, fontSize: 13 }}>No buyers match &quot;{trackingSearch}&quot;</td>
                 </tr>
               )}
               {filteredBuyers.map((b, i) => {

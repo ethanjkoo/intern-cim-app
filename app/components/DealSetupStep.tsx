@@ -20,7 +20,7 @@ type Props = {
   ndaFile: File | null;
   setNdaFile: (f: File) => void;
   activeDeal: Deal | null;
-  segmenterRef: React.MutableRefObject<Intl.Segmenter>;
+  segmenterRef: React.MutableRefObject<Intl.Segmenter | null>;
   onNext: () => void;
 };
 
@@ -56,7 +56,7 @@ export default function DealSetupStep({
             {dealLogo ? <img src={dealLogo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : dealEmoji}
           </div>
         )}
-        <input value={dealEmoji} onChange={e => { const val = e.target.value; if (!val) { setDealEmoji(''); setDealLogo(''); return; } const segs = [...segmenterRef.current.segment(val)]; setDealEmoji(segs[segs.length - 1]?.segment ?? ''); setDealLogo(''); }} placeholder="🏭 emoji"
+        <input value={dealEmoji} onChange={e => { const val = e.target.value; if (!val) { setDealEmoji(''); setDealLogo(''); return; } const seg = segmenterRef.current ?? new Intl.Segmenter(); const segs = [...seg.segment(val)]; setDealEmoji(segs[segs.length - 1]?.segment ?? ''); setDealLogo(''); }} placeholder="🏭 emoji"
           style={{ width: 80, fontSize: 13, padding: '6px 8px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', background: '#fafafa', color: COLORS.text, textAlign: 'center' }} />
         <span style={{ fontSize: 11, color: COLORS.muted }}>or</span>
         <button onClick={() => document.getElementById(logoInputId)?.click()}
@@ -64,7 +64,33 @@ export default function DealSetupStep({
           {dealLogo ? 'Image set' : 'Upload image'}
         </button>
         <input id={logoInputId} type="file" accept="image/*" style={{ display: 'none' }}
-          onChange={e => { const f = e.target.files?.[0]; if (!f) return; const reader = new FileReader(); reader.onload = ev => { setDealLogo(ev.target?.result as string); setDealEmoji(''); }; reader.readAsDataURL(f); e.target.value = ''; }} />
+          onChange={e => {
+            const f = e.target.files?.[0]; if (!f) return;
+            const reader = new FileReader();
+            reader.onload = ev => {
+              const src = ev.target?.result as string;
+              // Downscale before storing: the data URL goes into the deals row and is
+              // re-downloaded with every GET /api/deals — a raw phone photo would bloat
+              // the dashboard payload by megabytes. The card slot renders at ~90px.
+              const img = new Image();
+              img.onload = () => {
+                const MAX = 180;
+                const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+                if (scale === 1 && src.length < 200_000) { setDealLogo(src); setDealEmoji(''); return; }
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                // PNG keeps logo transparency; at ≤180px the size is fine.
+                setDealLogo(canvas.toDataURL('image/png'));
+                setDealEmoji('');
+              };
+              img.onerror = () => { setDealLogo(src); setDealEmoji(''); };
+              img.src = src;
+            };
+            reader.readAsDataURL(f);
+            e.target.value = '';
+          }} />
         {(dealEmoji || dealLogo) && <button onClick={() => { setDealEmoji(''); setDealLogo(''); }} style={{ fontSize: 11, color: COLORS.muted, background: 'none', border: 'none', cursor: 'pointer', padding: '2px 4px' }}>✕</button>}
       </div>
     </div>

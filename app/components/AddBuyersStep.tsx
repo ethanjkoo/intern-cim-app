@@ -203,7 +203,7 @@ export default function AddBuyersStep({
                 const selected = crmSelected.has(c.email ?? '');
                 const already = buyerEmailSet.has(c.email ?? '');
                 return (
-                  <div key={c.id}
+                  <div key={c.id || c.email}
                     onClick={() => !already && toggleSelect(c)}
                     style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: '1px solid #f8fafc', background: selected ? '#eff6ff' : '#fff', cursor: already ? 'not-allowed' : 'pointer', opacity: already ? 0.5 : 1 }}>
                     <input type="checkbox" checked={selected} readOnly disabled={already} style={{ width: 15, height: 15, accentColor: COLORS.accent, flexShrink: 0 }} />
@@ -246,8 +246,15 @@ export default function AddBuyersStep({
                 <div style={{ fontSize: 11, color: COLORS.muted }}>{b.company} · {b.email}</div>
               </div>
               <button onClick={async () => {
-                if (b.id) await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
-                setBuyers(buyers.filter((_, j) => j !== i));
+                if (b.id) {
+                  // Persisted buyer — deleting cascades their reply history too.
+                  if (!confirm(`Remove ${b.name} from this deal? Their reply history will also be deleted.`)) return;
+                  await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
+                  setBuyers(prev => prev.filter(x => x.id !== b.id));
+                } else {
+                  // Unsaved buyer — functional update so rapid deletes can't act on a stale list.
+                  setBuyers(prev => prev.filter(x => x !== b));
+                }
               }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 16 }}>✕</button>
             </div>
           ))}

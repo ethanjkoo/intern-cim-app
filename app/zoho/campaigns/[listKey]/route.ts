@@ -29,8 +29,13 @@ export async function GET(
       );
     }
 
+    // id is intentionally empty: Campaigns subscribers are NOT CRM records, and a
+    // synthetic id here used to get stored as the buyer's zoho_record_id — sync then
+    // hit Zoho with a bogus record id on every run and sends failed with a generic
+    // error. Empty id = honest "not CRM-linked" state, which the UI already handles
+    // (compose shows a warning, sync skips the buyer).
     const contacts = (data.list_of_details || []).map((s: Record<string, unknown>) => ({
-      id: `campaign-${listKey}-${s.contact_email as string}`,
+      id: '',
       name: [s.First_Name, s.Last_Name].filter(Boolean).join(' ') || (s.contact_email as string),
       email: s.contact_email as string,
       company: (s.Company as string) || '',

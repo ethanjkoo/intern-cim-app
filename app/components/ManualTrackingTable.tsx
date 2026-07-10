@@ -122,8 +122,13 @@ export default function ManualTrackingTable({
                     </td>
                     <td style={{ padding: '8px 12px' }}>
                       <button onClick={async () => {
-                        if (b.id) await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
-                        setBuyers(prev => b.id ? prev.filter(x => x.id !== b.id) : prev.filter((_, j) => j !== buyers.indexOf(b)));
+                        if (b.id) {
+                          if (!confirm(`Remove ${b.name} from this deal? Their history will also be deleted.`)) return;
+                          await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
+                          setBuyers(prev => prev.filter(x => x.id !== b.id));
+                        } else {
+                          setBuyers(prev => prev.filter(x => x !== b));
+                        }
                       }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 14, padding: '2px 6px' }}>✕</button>
                     </td>
                   </tr>

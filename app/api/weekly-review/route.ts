@@ -182,10 +182,14 @@ function getTotal(): NextResponse {
     WHERE ee.classified_status = 'redlined'
   `).get() as { redlined: number };
 
+  // Mirrors the weekly query: a safebox buyer (replied but unclassified) has
+  // last_reply_at set and must not count as "No Response".
   const { noResponse } = db.prepare(`
     SELECT COUNT(*) AS noResponse FROM buyers b
     JOIN deals d ON d.id = b.deal_id
-    WHERE (b.reply_type IS NULL OR b.reply_type = '') AND b.teaser_status = 'sent'
+    WHERE (b.reply_type IS NULL OR b.reply_type = '')
+      AND (b.last_reply_at IS NULL OR b.last_reply_at = '')
+      AND b.teaser_status = 'sent'
   `).get() as { noResponse: number };
 
   const { emailsSent } = db.prepare(`
@@ -228,7 +232,9 @@ function getTotal(): NextResponse {
 
   const noResponseByDeal = groupByDeal(db, `
     SELECT deal_id, COUNT(*) AS c FROM buyers
-    WHERE (reply_type IS NULL OR reply_type = '') AND teaser_status = 'sent'
+    WHERE (reply_type IS NULL OR reply_type = '')
+      AND (last_reply_at IS NULL OR last_reply_at = '')
+      AND teaser_status = 'sent'
     GROUP BY deal_id
   `);
 

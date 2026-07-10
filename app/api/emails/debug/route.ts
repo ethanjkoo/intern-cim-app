@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '../../../lib/db';
 import { getSessionUser } from '../../../lib/auth';
 import { getZohoAccessToken } from '../../../lib/zoho';
-import { classifyEmailDebug, subjectMatchesDeal } from '../../../lib/emailClassifier';
+import { classifyEmailDebug, subjectMatchesDeal, MIN_SCORE } from '../../../lib/emailClassifier';
 
 export async function GET(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -148,7 +148,7 @@ export async function GET(req: NextRequest) {
       classifier: {
         cleaned_text_preview: debug.cleanedText.slice(0, 500),
         scores: debug.scores,
-        min_score_threshold: 5,
+        min_score_threshold: MIN_SCORE,
         result: debug.result,
         firing_rules: debug.firingRules,
       },

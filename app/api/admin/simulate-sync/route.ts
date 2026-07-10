@@ -49,8 +49,9 @@ export async function POST(req: NextRequest) {
     const debug = classifyEmailDebug(email.subject, email.body);
     const matchesDeal = subjectMatchesDeal(email.subject, deal.name);
 
-    const finalResult = classifyEmail(email.subject, email.body);
-    const usedFullThread = debug.result === 'replied' && finalResult === 'nda_signed';
+    // rawStatus already holds the two-pass classifyEmail result (or 'replied' for
+    // auto-replies) — no need to classify a second time.
+    const usedFullThread = debug.result === 'replied' && rawStatus === 'nda_signed';
 
     return {
       idx,

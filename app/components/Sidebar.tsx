@@ -12,8 +12,13 @@ const NAV_ITEMS = [
   { label: 'Settings',     href: '/settings' },
 ];
 
-export default function Sidebar() {
+export default function Sidebar({ username = '' }: { username?: string }) {
   const pathname = usePathname();
+
+  const handleLogout = async () => {
+    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* clear client-side regardless */ }
+    window.location.href = '/login';
+  };
 
   // Warn before leaving in-progress unsaved work (e.g. a new deal being built).
   // Returns true if the navigation should be blocked.
@@ -82,8 +87,16 @@ export default function Sidebar() {
         </Link>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8 }}>
-          <div style={{ width: 28, height: 28, borderRadius: 7, background: 'linear-gradient(135deg, #1e3a6e 0%, #0891b2 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#fff', fontWeight: 700, flexShrink: 0 }}>E</div>
-          <span style={{ fontSize: 13, color: '#374151', fontWeight: 500 }}>Ethan</span>
+          <div style={{ width: 28, height: 28, borderRadius: 7, background: 'linear-gradient(135deg, #1e3a6e 0%, #0891b2 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: '#fff', fontWeight: 700, flexShrink: 0 }}>
+            {(username || 'U')[0].toUpperCase()}
+          </div>
+          <span style={{ fontSize: 13, color: '#374151', fontWeight: 500, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {username ? username[0].toUpperCase() + username.slice(1) : 'User'}
+          </span>
+          <button onClick={handleLogout} title="Sign out"
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: 11, fontWeight: 600, padding: '4px 6px', borderRadius: 6 }}>
+            Sign out
+          </button>
         </div>
       </div>
     </aside>

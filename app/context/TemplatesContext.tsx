@@ -51,11 +51,13 @@ export function TemplatesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const saveSettings = useCallback(async () => {
-    await fetch('/api/settings', {
+    const res = await fetch('/api/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ templates, company }),
     });
+    // Throw on HTTP errors so callers (settings page) show "Error" instead of a false "Saved".
+    if (!res.ok) throw new Error('Failed to save settings');
   }, [templates, company]);
 
   return (

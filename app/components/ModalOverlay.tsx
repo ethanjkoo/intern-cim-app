@@ -383,7 +383,7 @@ export default function ModalOverlay({ ctx }: { ctx: ModalCtx }) {
                 {buyer && <div style={{ fontSize: 12, color: COLORS.muted }}>Reply to {buyer.name} &lt;{buyer.email}&gt;</div>}
               </div>
             </div>
-            <button onClick={() => setModal(null)} className="modal-close-btn">✕</button>
+            <button onClick={() => setModal(null)} disabled={isSending} className="modal-close-btn">✕</button>
           </div>
 
           <div style={{ marginBottom: '0.75rem' }}>
@@ -495,7 +495,9 @@ const STATUS_LABELS: Record<string, { label: string; color: string; bg: string }
   nda_signed: { label: 'NDA Signed',  color: '#065f46', bg: '#d1fae5' },
   redlined:   { label: 'Redlined',    color: '#1e40af', bg: '#dbeafe' },
   declined:   { label: 'Declined',    color: '#991b1b', bg: '#fef2f2' },
-  replied:    { label: 'Auto-reply',  color: '#92400e', bg: '#fef3c7' },
+  // 'replied' covers any sub-threshold reply (auto-replies AND genuine ones the
+  // classifier wasn't confident about) — don't label them all as auto-replies.
+  replied:    { label: 'Reply',       color: '#92400e', bg: '#fef3c7' },
 };
 
 function EmailChainModal({ buyer, onClose }: { buyer: Buyer; onClose: () => void }) {
@@ -506,7 +508,11 @@ function EmailChainModal({ buyer, onClose }: { buyer: Buyer; onClose: () => void
   useEffect(() => {
     if (!buyer?.id) return;
     fetch(`/api/emails/chain?buyerId=${buyer.id}`)
-      .then(r => r.json())
+      .then(async r => {
+        // An API error ({error}) would otherwise render as "no replies yet".
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
       .then(d => { setEvents(d.events ?? []); })
       .catch(() => setError('Failed to load email chain'))
       .finally(() => setLoading(false));
@@ -640,6 +646,7 @@ function TranscriptsModal({ buyer, onClose, onCountChange }: { buyer: Buyer; onC
   };
 
   const handleDelete = async (id: number) => {
+    if (!confirm('Delete this transcript? This cannot be undone.')) return;
     const res = await fetch(`/api/transcripts/${id}`, { method: 'DELETE' });
     if (!res.ok) { setError('Failed to delete transcript'); return; }
     setTranscripts(prev => { const next = prev.filter(t => t.id !== id); reportCount(next); return next; });

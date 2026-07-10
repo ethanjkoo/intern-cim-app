@@ -71,6 +71,10 @@ function formatAction(action: string, details: string): ActionStyle {
       const classified = d.classifiedAs || '?';
       return { label: `Auto-classified → ${classified}`, color: '#1e3a8a', bg: '#eff6ff' };
     }
+    case 'email_sync_domain_expansion': {
+      const classified = d.classifiedAs || '?';
+      return { label: `Colleague reply → ${classified}`, color: '#1e3a8a', bg: '#eff6ff' };
+    }
     case 'sync_completed': {
       const n = parseInt(d.updated ?? '0', 10);
       return {
@@ -98,6 +102,12 @@ function formatTimestamp(ts: string): string {
   } catch {
     return ts;
   }
+}
+
+// Sync events that group under their batch's dropdown (domain-expansion
+// classifications carry the same batchId as regular ones).
+function isBatchChild(action: string): boolean {
+  return action === 'email_sync_classified' || action === 'email_sync_domain_expansion';
 }
 
 function buyerLabel(entry: LogEntry): string {
@@ -168,7 +178,7 @@ export default function LogPage() {
   const batchChildren = useMemo(() => {
     const map = new Map<string, LogEntry[]>();
     for (const entry of entries) {
-      if (entry.action === 'email_sync_classified') {
+      if (isBatchChild(entry.action)) {
         const d = parseDetails(entry.details);
         if (d.batchId) {
           if (!map.has(d.batchId)) map.set(d.batchId, []);
@@ -183,7 +193,7 @@ export default function LogPage() {
   const visibleEntries = useMemo(() => {
     const groupedIds = new Set<number>();
     for (const entry of entries) {
-      if (entry.action === 'email_sync_classified') {
+      if (isBatchChild(entry.action)) {
         const d = parseDetails(entry.details);
         if (d.batchId && batchChildren.has(d.batchId)) groupedIds.add(entry.id);
       }

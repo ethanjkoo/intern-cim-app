@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import { COLORS } from '../lib/colors';
+import { MIN_SCORE } from '../lib/emailClassifier';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -74,17 +75,29 @@ export default function LabPage() {
   const [hasAttachment, setHasAttachment] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ClassifyResponse | null>(null);
+  const [error, setError] = useState('');
   const [showCleanedText, setShowCleanedText] = useState(false);
 
   const classify = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetch('/api/admin/classify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ subject, body, hasAttachment }),
       });
-      setResult(await res.json());
+      const data = await res.json().catch(() => null);
+      // An error payload ({error}) has no scores — rendering it would crash on result.scores.
+      if (!res.ok || !data?.scores) {
+        setResult(null);
+        setError(data?.error || 'Classification failed — check that you are still signed in.');
+        return;
+      }
+      setResult(data);
+    } catch {
+      setResult(null);
+      setError('Could not reach the server.');
     } finally {
       setLoading(false);
     }
@@ -133,6 +146,12 @@ export default function LabPage() {
           {loading ? 'Classifying…' : 'Classify'}
         </button>
 
+        {error && (
+          <div style={{ marginTop: 16, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '10px 14px', fontSize: 13, color: '#991b1b' }}>
+            {error}
+          </div>
+        )}
+
         {/* Results */}
         {result && (
           <div style={{ marginTop: 24 }}>
@@ -155,7 +174,7 @@ export default function LabPage() {
               <ScoreBar label="NDA Signed" score={result.scores.nda_signed} max={maxScore} color="#059669" />
               <ScoreBar label="Redlined"   score={result.scores.redlined}   max={maxScore} color="#2563eb" />
               <ScoreBar label="Declined"   score={result.scores.declined}   max={maxScore} color="#dc2626" />
-              <div style={{ marginTop: 8, fontSize: 11, color: COLORS.muted }}>MIN_SCORE threshold: 5 pts</div>
+              <div style={{ marginTop: 8, fontSize: 11, color: COLORS.muted }}>MIN_SCORE threshold: {MIN_SCORE} pts</div>
             </div>
 
             {(['nda_signed', 'redlined', 'declined'] as const).map(cat => {

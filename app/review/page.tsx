@@ -66,12 +66,18 @@ export default function ReviewPage() {
   const [weekData, setWeekData]   = useState<WeekData | null>(null);
   const [totalData, setTotalData] = useState<TotalData | null>(null);
   const [loading, setLoading]   = useState(true);
+  const [error, setError]       = useState('');
 
   const loadWeekly = useCallback(async (ws: string) => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetch(`/api/weekly-review?weekStart=${ws}`);
+      if (!res.ok) { setWeekData(null); setError('Could not load review data — you may need to sign in again.'); return; }
       setWeekData(await res.json());
+    } catch {
+      setWeekData(null);
+      setError('Could not reach the server.');
     } finally {
       setLoading(false);
     }
@@ -79,9 +85,14 @@ export default function ReviewPage() {
 
   const loadTotal = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await fetch('/api/weekly-review?mode=total');
+      if (!res.ok) { setTotalData(null); setError('Could not load review data — you may need to sign in again.'); return; }
       setTotalData(await res.json());
+    } catch {
+      setTotalData(null);
+      setError('Could not reach the server.');
     } finally {
       setLoading(false);
     }
@@ -138,6 +149,12 @@ export default function ReviewPage() {
 
         {loading && (
           <div style={{ textAlign: 'center', padding: '4rem', fontSize: 14, color: MUTED }}>Loading…</div>
+        )}
+
+        {!loading && error && (
+          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: '1.5rem', textAlign: 'center', fontSize: 13, color: '#991b1b' }}>
+            {error}
+          </div>
         )}
 
         {!loading && stats && (

@@ -85,7 +85,10 @@ export default function Home() {
   const [crmAppending, setCrmAppending] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'ok' | 'err' | 'info' } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const segmenterRef = useRef(new Intl.Segmenter());
+  // Lazy init — `useRef(new Intl.Segmenter())` would construct (and discard) a
+  // segmenter on every render since the argument is always evaluated.
+  const segmenterRef = useRef<Intl.Segmenter | null>(null);
+  if (!segmenterRef.current) segmenterRef.current = new Intl.Segmenter();
 
   const [deals, setDeals] = useState<Deal[]>([]);
   const [activeDeal, setActiveDeal] = useState<Deal | null>(null);
@@ -124,6 +127,13 @@ export default function Home() {
   const [campaignListsLoading, setCampaignListsLoading] = useState(false);
   const [selectedCampaignKey, setSelectedCampaignKey] = useState('');
   const [campaignContactsLoading, setCampaignContactsLoading] = useState(false);
+
+  // Server rows win, but never drop buyers that only exist locally (added but not
+  // yet saved) — a DB refetch racing an unsaved addition must not silently delete it.
+  const mergeUnsavedBuyers = (server: Buyer[], prev: Buyer[]): Buyer[] => {
+    const serverEmails = new Set(server.map(b => b.email));
+    return [...server, ...prev.filter(b => !b.id && !serverEmails.has(b.email))];
+  };
 
   const loadDeals = async () => {
     try {
@@ -183,7 +193,12 @@ export default function Home() {
     if (isTracking && dealId) {
       fetch(`/api/deals/${dealId}`)
         .then(r => r.json())
-        .then(data => { if (data.deal?.buyers) setBuyers((data.deal.buyers as Record<string, unknown>[]).map(mapBuyer)); })
+        .then(data => {
+          if (data.deal?.buyers) {
+            const server = (data.deal.buyers as Record<string, unknown>[]).map(mapBuyer);
+            setBuyers(prev => mergeUnsavedBuyers(server, prev));
+          }
+        })
         .catch(() => {});
     }
   }, [step, dealMode, activeDeal?.id]);
@@ -425,16 +440,29 @@ export default function Home() {
     };
   }, [buyers, dealMode]);
 
+  // Automatic mode: buyers added but not yet sent the teaser belong to no reply
+  // bucket, which made them invisible on the board — they looked unsaved. Show
+  // them at the top of Not Replied; the card offers "Send Teaser" instead of
+  // Resend, and Resend All still targets only teaser-sent buyers (noReplyBuyers).
+  const pendingUnsent = useMemo(() =>
+    dealMode === 'automatic'
+      ? buyers.map((b, i) => ({ b, i })).filter(({ b }) => !b.replyType && !b.lastReplyAt && b.teaserStatus !== 'sent')
+      : [],
+    [buyers, dealMode]);
+
   const bucketBuyers: Record<NdaBucket, { b: Buyer; i: number }[]> = {
-    noReply: noReplyBuyers, cimSent: cimSentBuyers, signed: signedBuyers,
+    noReply: [...pendingUnsent, ...noReplyBuyers], cimSent: cimSentBuyers, signed: signedBuyers,
     redlined: redlinedBuyers, declined: declinedBuyers, safebox: safeboxBuyers,
   };
 
   const handleStepClick = async (i: number) => {
     const trackingStep = dealMode === 'automatic' ? 3 : 2;
-    // If jumping from Add Buyers to tracking (or beyond) with unsaved buyers and an existing deal,
-    // save first — otherwise the tracking useEffect fetches from DB and overwrites local state.
-    if (step === 1 && i >= trackingStep && activeDeal?.id && buyers.some(b => !b.id)) {
+    // Navigating to tracking (or beyond) with unsaved buyers and an existing deal:
+    // save first — the tracking useEffect refetches from the DB and would overwrite
+    // local state, silently dropping them. This must apply from ANY current step
+    // (previously it only guarded step 1, so Add Buyers → Send Teaser → Tracking
+    // wiped freshly added buyers).
+    if (i >= trackingStep && activeDeal?.id && buyers.some(b => !b.id)) {
       await ensureSaved();
     }
     setStep(i);
@@ -589,7 +617,8 @@ export default function Home() {
       const dealRes = await fetch(`/api/deals/${activeDeal.id}`);
       const dealData = await dealRes.json();
       if (dealData.deal?.buyers) {
-        setBuyers((dealData.deal.buyers as Record<string, unknown>[]).map(mapBuyer));
+        const server = (dealData.deal.buyers as Record<string, unknown>[]).map(mapBuyer);
+        setBuyers(prev => mergeUnsavedBuyers(server, prev));
       }
 
       const updated = summary?.updated ?? 0;
@@ -1045,7 +1074,7 @@ export default function Home() {
                   { label: 'Signed',   value: buyers.filter(b => b.replyType === 'signed' || b.ndaStatus === 'signed').length, color: '#065f46', bg: '#d1fae5' },
                   { label: 'Declined', value: buyers.filter(b => b.ndaStatus === 'declined').length,              color: '#991b1b',     bg: '#fef2f2' },
                   { label: 'CIM',      value: buyers.filter(b => b.cimStatus === 'sent').length,                  color: '#5b21b6',     bg: '#ede9fe' },
-                  { label: 'Pending',  value: buyers.filter(b => b.ndaStatus === 'none' && b.teaserStatus !== 'not_interested').length, color: '#92400e', bg: '#fef3c7' },
+                  { label: 'Pending',  value: buyers.filter(b => b.ndaStatus === 'none').length, color: '#92400e', bg: '#fef3c7' },
                 ].filter(s => s.value > 0 || s.label === 'Buyers').map(s => (
                   <div key={s.label} style={{ background: s.bg, borderRadius: 8, padding: '4px 10px', display: 'flex', alignItems: 'center', gap: 5 }}>
                     <span style={{ fontSize: 16, fontWeight: 800, color: s.color }}>{s.value}</span>
@@ -1179,11 +1208,11 @@ export default function Home() {
                       onDrop={e => { e.preventDefault(); const drag = dragBuyerRef.current; if (drag && drag.sourceBucket !== col.bucket) moveBuyer(drag.buyerId, col.bucket); setDragOverBucket(null); }}
                     >
                       <ColHeader text={col.label} count={colBuyers.length} color={col.color} bg={col.bg}
-                        action={dealMode === 'automatic' && col.bucket === 'noReply' && colBuyers.length > 0 ? (
+                        action={dealMode === 'automatic' && col.bucket === 'noReply' && noReplyBuyers.length > 0 ? (
                           <button onClick={() => { if (!teaserFile) { showToast('Re-attach the teaser file first — go back to Upload Docs.', false); return; } setModal({ type: 'resend_all_confirm' }); }}
                             disabled={resendingAll}
                             style={{ width: '100%', fontSize: 11, padding: '6px 0', borderRadius: 8, cursor: resendingAll ? 'not-allowed' : 'pointer', border: 'none', background: COLORS.navy, color: '#fff', fontWeight: 600, opacity: resendingAll ? 0.6 : 1 }}>
-                            {resendingAll ? 'Sending…' : `↩ Resend All (${colBuyers.length})`}
+                            {resendingAll ? 'Sending…' : `↩ Resend All (${noReplyBuyers.length})`}
                           </button>
                         ) : undefined}
                       />

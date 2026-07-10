@@ -5,7 +5,8 @@ export type Buyer = {
   name: string;
   email: string;
   company: string;
-  teaserStatus: 'pending' | 'sent' | 'interested' | 'not_interested';
+  // Must stay in sync with VALID_TEASER_STATUS in app/api/buyers/[id]/route.ts
+  teaserStatus: 'pending' | 'sent' | 'resent';
   ndaStatus: 'none' | 'sent' | 'signed' | 'declined';
   cimStatus: 'none' | 'sent';
   zohoRecordId?: string;

@@ -12,7 +12,8 @@ type ScoringRule = [RegExp, number];
 // A category must reach this score to be returned — prevents single weak-signal
 // words (e.g. bare "pass" = 3, bare "changes" = 2) from triggering a classification
 // when they appear in innocent context such as "passing to legal" or "any changes?".
-const MIN_SCORE = 5;
+// Exported so debug tooling (Lab page, debug route) reports the real threshold.
+export const MIN_SCORE = 5;
 
 const NDA_SIGNED_RULES: ScoringRule[] = [
   // Strongest signals — unambiguous completion language

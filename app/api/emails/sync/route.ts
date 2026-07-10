@@ -204,6 +204,7 @@ function runMockSync(
             setHasNewReply.run(0, buyer.id);
             buyer.reply_type = classifiedReplyType;
             bucketMoved = true;
+            updatedBuyerIds.add(buyer.id);
             insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '', mock: true }));
           }
         }
@@ -372,6 +373,10 @@ async function runZohoSync(
             setHasNewReply.run(0, buyer.id);
             buyer.reply_type = classifiedReplyType;
             bucketMoved = true;
+            // A bucket move IS an update — without this, a buyer whose second email
+            // moves them (last_reply_at already set, nda_status not escalated) was
+            // invisible in the "N buyers updated" toast.
+            updatedBuyerIds.add(buyer.id);
             insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '' }));
           }
         }

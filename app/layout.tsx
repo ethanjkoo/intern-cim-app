@@ -36,6 +36,7 @@ export default async function RootLayout({
     pathname === '/login' ||
     pathname.startsWith('/api/auth/');
 
+  let username = '';
   if (!isPublicPath) {
     const cookieStore = await cookies();
     const token = cookieStore.get('session')?.value;
@@ -44,6 +45,7 @@ export default async function RootLayout({
     if (!user) {
       redirect('/login');
     }
+    username = user.username;
   }
 
   return (
@@ -52,7 +54,7 @@ export default async function RootLayout({
         <TemplatesProvider>
           {isPublicPath ? children : (
             <>
-              <Sidebar />
+              <Sidebar username={username} />
               <div style={{ marginLeft: 224 }}>
                 {children}
               </div>

@@ -91,10 +91,21 @@ export default function SendTeaserStep({
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button onClick={onBack} style={{ background: 'transparent', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '9px 16px', fontSize: 13, cursor: 'pointer', color: COLORS.text }}>← Back</button>
-        <button onClick={() => teaserSelected.size > 0 && setModal({ type: 'send_confirm', count: teaserSelected.size })} disabled={teaserSelected.size === 0}
-          style={{ background: teaserSelected.size === 0 ? '#94a3b8' : COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: teaserSelected.size === 0 ? 'not-allowed' : 'pointer', fontWeight: 600 }}>
-          Send Teaser to {teaserSelected.size} Buyer{teaserSelected.size !== 1 ? 's' : ''} →
-        </button>
+        {(() => {
+          // Block sends that would blow the daily quota — otherwise the server 429s
+          // partway through the batch and the user gets a generic error with no
+          // indication of which buyers made it.
+          const exceedsQuota = teaserSelected.size + quotaToday > 100;
+          const disabled = teaserSelected.size === 0 || exceedsQuota;
+          return (
+            <button onClick={() => !disabled && setModal({ type: 'send_confirm', count: teaserSelected.size })} disabled={disabled}
+              style={{ background: disabled ? '#94a3b8' : COLORS.accent, color: '#fff', border: 'none', borderRadius: 8, padding: '10px 22px', fontSize: 13, cursor: disabled ? 'not-allowed' : 'pointer', fontWeight: 600 }}>
+              {exceedsQuota
+                ? `Over daily limit — deselect ${teaserSelected.size + quotaToday - 100}`
+                : `Send Teaser to ${teaserSelected.size} Buyer${teaserSelected.size !== 1 ? 's' : ''} →`}
+            </button>
+          );
+        })()}
       </div>
     </div>
   );

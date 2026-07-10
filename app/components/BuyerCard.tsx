@@ -114,10 +114,20 @@ function BuyerCard({
         )}
 
         {!hideEmailActions && bucket === 'noReply' && (
-          <div style={{ display: 'flex', gap: 5 }}>
-            <button onClick={() => onResend(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>Resend</button>
-            <button onClick={() => onCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>Follow Up</button>
-          </div>
+          b.teaserStatus === 'sent' ? (
+            <div style={{ display: 'flex', gap: 5 }}>
+              <button onClick={() => onResend(i)} style={{ ...btnBase, background: COLORS.navy, color: '#fff' }}>Resend</button>
+              <button onClick={() => onCompose('followup', i)} style={{ ...btnBase, background: '#0e7490', color: '#fff' }}>Follow Up</button>
+            </div>
+          ) : (
+            // Added but never contacted — resend/follow-up make no sense yet.
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 9, fontWeight: 700, color: '#92400e', background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 5, padding: '3px 6px', letterSpacing: 0.4, textAlign: 'center' }}>
+                TEASER NOT SENT
+              </div>
+              <button onClick={() => onCompose('teaser', i)} style={{ ...btnBase, background: COLORS.accent, color: '#fff' }}>Send Teaser</button>
+            </div>
+          )
         )}
 
         {bucket === 'signed' && (

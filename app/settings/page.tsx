@@ -204,7 +204,7 @@ export default function Settings() {
                 <div style={{ background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 14px', marginBottom: '1rem', fontSize: 12, color: '#6b7280', lineHeight: 1.8 }}>
                   <strong style={{ color: '#374151' }}>Available placeholders:</strong><br />
                   <span style={{ fontFamily: 'monospace', background: '#e5e7eb', padding: '1px 5px', borderRadius: 4 }}>[Deal Name]</span> — replaced with the deal name<br />
-                  <span style={{ fontFamily: 'monospace', background: '#e5e7eb', padding: '1px 5px', borderRadius: 4 }}>[Buyer Name]</span> — replaced with each buyer's name<br />
+                  <span style={{ fontFamily: 'monospace', background: '#e5e7eb', padding: '1px 5px', borderRadius: 4 }}>[Buyer Name]</span> — replaced with each buyer&apos;s name<br />
                   <span style={{ fontFamily: 'monospace', background: '#e5e7eb', padding: '1px 5px', borderRadius: 4 }}>[Signature]</span> — replaced with your email signature
                 </div>
 

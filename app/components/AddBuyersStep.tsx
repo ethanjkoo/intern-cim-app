@@ -71,7 +71,12 @@ export default function AddBuyersStep({
   };
 
   const toggleSelect = (contact: CrmContact) => {
-    setCrmSelected(prev => { const next = new Map(prev); next.has(contact.email) ? next.delete(contact.email) : next.set(contact.email, contact); return next; });
+    setCrmSelected(prev => {
+      const next = new Map(prev);
+      if (next.has(contact.email)) next.delete(contact.email);
+      else next.set(contact.email, contact);
+      return next;
+    });
   };
 
   const switchSource = (src: 'crm' | 'campaign' | 'import') => {

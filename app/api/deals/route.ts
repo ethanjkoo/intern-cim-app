@@ -25,13 +25,16 @@ export const GET = withAuth(async (_req: NextRequest, db: Database.Database) => 
   return NextResponse.json({ deals: dealsWithBuyers });
 }, 'Failed to fetch deals');
 
+const VALID_MODES = new Set(['automatic', 'manual', 'hybrid']);
+
 export const POST = withAuth(async (req: NextRequest, db: Database.Database) => {
-  const { name, teaserFile, cimFile, ndaFile, color, emoji, logo } = await req.json();
+  const { name, teaserFile, cimFile, ndaFile, color, emoji, logo, mode } = await req.json();
 
   const result = db.prepare(`
-    INSERT INTO deals (name, teaser_file, cim_file, nda_file, color, emoji, logo)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(name, teaserFile || '', cimFile || '', ndaFile || '', color || '', emoji || '', logo || '');
+    INSERT INTO deals (name, teaser_file, cim_file, nda_file, color, emoji, logo, mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(name, teaserFile || '', cimFile || '', ndaFile || '', color || '', emoji || '', logo || '',
+    VALID_MODES.has(mode) ? mode : 'automatic');
 
   const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(result.lastInsertRowid);
   return NextResponse.json({ deal });

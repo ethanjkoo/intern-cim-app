@@ -12,7 +12,7 @@
 //   ZohoCRM.send_mail.all.CREATE   — send email via CRM record (v8 Send Mail API)
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, checkQuota, incrementQuota } from '../lib/db';
+import { getDb, checkQuota, incrementQuota, decrementQuota } from '../lib/db';
 import { getSessionUser } from '../lib/auth';
 import { getZohoAccessToken } from '../lib/zoho';
 import { uploadToZFS } from '../lib/zohoUpload';
@@ -128,6 +128,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const db = getDb();
+  let quota: ReturnType<typeof checkQuota> | undefined;
   try {
     const body = await req.json();
     const { emailType, buyer, dealId, subject, emailBody, filesBase64, fileNames, zohoRecordId, zohoModule, fresh } = body;
@@ -143,8 +145,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const quota = checkQuota(db);
+    // Reserve a quota slot atomically (check + increment in one transaction) so
+    // concurrent sends at the limit can't both pass the check. Rolled back in
+    // the catch below if the send never happens.
+    quota = db.transaction(() => {
+      const q = checkQuota(db);
+      if (!q.exceeded) incrementQuota(db, q.today);
+      return q;
+    })();
     if (quota.exceeded) {
       return NextResponse.json({ error: 'Daily email quota of 100 reached — try again tomorrow' }, { status: 429 });
     }
@@ -184,12 +192,12 @@ export async function POST(req: NextRequest) {
       accessToken,
     });
 
-    incrementQuota(db, quota.today);
-
     return NextResponse.json({ success: true, message: `${emailType} email sent to ${buyer.name}` });
 
   } catch (error) {
     console.error('[Zoho Mail] Error:', error);
+    // Release the reserved quota slot — the email was never sent.
+    if (quota && !quota.exceeded) decrementQuota(db, quota.today);
     return NextResponse.json({ error: 'Failed to send email' }, { status: 500 });
   }
 }

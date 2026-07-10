@@ -135,3 +135,7 @@ async function main() {
 }
 
 main().catch(err => { console.error('\nSeed error:', err.message); process.exit(1); });
+
+// Make this file a module so its top-level names do not collide with the
+// other bin/ scripts in the global script scope (tsc --noEmit).
+export {};

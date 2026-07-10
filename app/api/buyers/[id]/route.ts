@@ -28,6 +28,10 @@ export const PUT = withAuth(async (req: NextRequest, db: Database.Database, { pa
   if (!VALID_CIM_STATUS.has(cimStatus))       return NextResponse.json({ error: 'Invalid cimStatus' }, { status: 400 });
   if (!VALID_REPLY_TYPE.has(replyType))       return NextResponse.json({ error: 'Invalid replyType' }, { status: 400 });
 
+  if (body.lastReplyAt !== undefined && typeof body.lastReplyAt !== 'string') {
+    return NextResponse.json({ error: 'Invalid lastReplyAt' }, { status: 400 });
+  }
+
   const pinned      = body.pinned      !== undefined ? (body.pinned ? 1 : 0) : current.pinned ?? 0;
   const lastReplyAt = body.lastReplyAt !== undefined ? body.lastReplyAt       : current.last_reply_at;
   const hasNewReply = body.hasNewReply !== undefined ? (body.hasNewReply ? 1 : 0) : current.has_new_reply ?? 0;

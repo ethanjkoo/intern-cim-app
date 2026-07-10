@@ -5,9 +5,15 @@ import {
   recordAttempt,
   getUserByUsername,
   verifyPassword,
+  hashPassword,
   createSession,
   seedAdminUser,
 } from '@/app/lib/auth';
+
+// Real bcrypt hash computed once at module load. A hand-typed fake hash isn't
+// guaranteed to be a parseable bcrypt string, in which case compareSync would
+// bail out early and the unknown-user path would return measurably faster.
+const DUMMY_HASH = hashPassword('timing-attack-equalizer');
 
 // Ensure the default admin exists on first request
 let seeded = false;
@@ -61,12 +67,9 @@ export async function POST(req: NextRequest) {
   // Look up user — same timing path whether user exists or not (bcrypt dummy compare)
   const user = getUserByUsername(String(username).trim().toLowerCase());
 
-  const dummyHash =
-    '$2a$12$invalidhashpaddingtoensureconstanttimingxxxxxxxxxxxxxxxxx';
-
   const passwordMatch = user
     ? verifyPassword(String(password), user.password_hash)
-    : verifyPassword(String(password), dummyHash); // dummy to prevent timing attack
+    : verifyPassword(String(password), DUMMY_HASH); // dummy to prevent timing attack
 
   if (!user || !passwordMatch) {
     recordAttempt(ip, false);

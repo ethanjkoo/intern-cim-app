@@ -302,10 +302,14 @@ export function isAutoReply(subject: string, body: string): boolean {
 // ---------------------------------------------------------------------------
 
 export function subjectMatchesDeal(subject: string, dealName: string): boolean {
-  // Require the deal name to be followed by a non-word character or end of string
-  // so "More Testing" doesn't match "More Testing For Other Stuff".
+  // True when the subject contains the deal name as whole words — bounded by
+  // non-word characters or string edges, so "More Testing" doesn't match inside
+  // "SomeMore Testing" but does match "More Testing — NDA". Lookarounds instead
+  // of \b: \b is anchored to word characters, so a deal name that starts or
+  // ends with punctuation (e.g. "Project X!" or "ACME (2026)") would never
+  // match any subject and sync would silently find zero replies.
   const escaped = dealName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp('\\b' + escaped + '\\b', 'i').test(subject);
+  return new RegExp('(?<!\\w)' + escaped + '(?!\\w)', 'i').test(subject);
 }
 
 export type { ScoringRule };

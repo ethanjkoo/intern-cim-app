@@ -2,15 +2,28 @@
 const g = global as typeof globalThis & {
   _zohoToken: string | null;
   _zohoTokenExpiry: number | null;
+  _zohoTokenRefresh: Promise<string> | null;
 };
 g._zohoToken ??= null;
 g._zohoTokenExpiry ??= null;
+g._zohoTokenRefresh ??= null;
 
 export async function getZohoAccessToken(): Promise<string> {
   if (g._zohoToken && g._zohoTokenExpiry && Date.now() < g._zohoTokenExpiry - 300000) {
     return g._zohoToken;
   }
 
+  // Single-flight: concurrent callers with an expired token share one refresh
+  // instead of each hitting the OAuth endpoint.
+  if (!g._zohoTokenRefresh) {
+    g._zohoTokenRefresh = refreshAccessToken().finally(() => {
+      g._zohoTokenRefresh = null;
+    });
+  }
+  return g._zohoTokenRefresh;
+}
+
+async function refreshAccessToken(): Promise<string> {
   const clientId = process.env.ZOHO_CLIENT_ID;
   const clientSecret = process.env.ZOHO_CLIENT_SECRET;
   const refreshToken = process.env.ZOHO_REFRESH_TOKEN;

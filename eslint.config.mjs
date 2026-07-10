@@ -12,6 +12,14 @@ const eslintConfig = [
   {
     ignores: [".next/**", "out/**", "build/**", "next-env.d.ts"],
   },
+  {
+    // bin/ holds throwaway test harnesses that probe arbitrary JSON response
+    // shapes — typing every probe defeats their purpose.
+    files: ["bin/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
 ];
 
 export default eslintConfig;

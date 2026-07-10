@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   const deal = db.prepare('SELECT * FROM deals WHERE id = ?').get(buyer.deal_id as number) as Record<string, unknown> | undefined;
 
   const accessToken = await getZohoAccessToken();
-  const module = (buyer.zoho_module as string) || 'Contacts';
+  const zohoModule = (buyer.zoho_module as string) || 'Contacts';
   const contactId = buyer.zoho_record_id as string;
 
   if (!contactId) {
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
 
   const headers = { Authorization: `Zoho-oauthtoken ${accessToken}` };
 
-  const v8Res = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/emails`, { headers });
+  const v8Res = await fetch(`https://www.zohoapis.com/crm/v8/${zohoModule}/${contactId}/emails`, { headers });
   const v8Raw = await v8Res.json();
 
   const v8Emails = (v8Raw.Emails ?? v8Raw.data ?? []) as Record<string, unknown>[];
@@ -85,7 +85,7 @@ export async function GET(req: NextRequest) {
     const msgId    = firstInbound.message_id as string;
     const threadId = firstInbound.thread_id  as string | undefined;
 
-    const rA = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/Emails/${msgId}`, { headers });
+    const rA = await fetch(`https://www.zohoapis.com/crm/v8/${zohoModule}/${contactId}/Emails/${msgId}`, { headers });
     const jA = await rA.json().catch(() => null);
     bodyTests['A_capital_Emails_crm'] = {
       status: rA.status,
@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
       all_keys: jA?.Emails?.[0] ? Object.keys(jA.Emails[0]) : [],
     };
 
-    const rB = await fetch(`https://www.zohoapis.com/v8/${module}/${contactId}/Emails/${msgId}`, { headers });
+    const rB = await fetch(`https://www.zohoapis.com/v8/${zohoModule}/${contactId}/Emails/${msgId}`, { headers });
     const jB = await rB.json().catch(() => null);
     bodyTests['B_capital_Emails_no_crm'] = {
       status: rB.status,
@@ -104,12 +104,12 @@ export async function GET(req: NextRequest) {
         : extractContent(jB),
     };
 
-    const r1 = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/emails/${msgId}`, { headers });
+    const r1 = await fetch(`https://www.zohoapis.com/crm/v8/${zohoModule}/${contactId}/emails/${msgId}`, { headers });
     const j1 = await r1.json().catch(() => null);
     bodyTests['1_lowercase_emails'] = { status: r1.status, content: extractContent(j1) };
 
     if (threadId) {
-      const r2 = await fetch(`https://www.zohoapis.com/crm/v8/${module}/${contactId}/Emails/${threadId}`, { headers });
+      const r2 = await fetch(`https://www.zohoapis.com/crm/v8/${zohoModule}/${contactId}/Emails/${threadId}`, { headers });
       const j2 = await r2.json().catch(() => null);
       bodyTests['2_capital_Emails_thread_id'] = { status: r2.status, content: extractContent(j2) };
     }
@@ -128,7 +128,7 @@ export async function GET(req: NextRequest) {
     let body = '';
     if (msgId) {
       const bodyRes = await fetch(
-        `https://www.zohoapis.com/crm/v8/${module}/${contactId}/Emails/${msgId}`,
+        `https://www.zohoapis.com/crm/v8/${zohoModule}/${contactId}/Emails/${msgId}`,
         { headers }
       );
       if (bodyRes.ok) {
@@ -156,7 +156,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json({
-    buyer: { id: buyer.id, name: buyer.name, email: buyer.email, zoho_record_id: contactId, zoho_module: module },
+    buyer: { id: buyer.id, name: buyer.name, email: buyer.email, zoho_record_id: contactId, zoho_module: zohoModule },
     deal: { id: deal?.id, name: deal?.name },
     v8: summarise(v8Raw, v8Res.status),
     body_tests: bodyTests,

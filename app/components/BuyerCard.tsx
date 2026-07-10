@@ -52,11 +52,11 @@ type BuyerCardProps = {
   onSetMovingBuyer: (id: number | null) => void;
   onSetDraggingBuyerId: (id: number | null) => void;
   onSetDragOverBucket: (bucket: NdaBucket | null) => void;
-  onDismissNewReply?: () => void;
+  onDismissNewReply?: (buyerId: number) => void;
   hideEmailActions?: boolean;
 };
 
-export default function BuyerCard({
+function BuyerCard({
   b, i, bg, border, avatarBg, bucket,
   draggingBuyerId, movingBuyer, dragBuyerRef,
   onResend, onCompose, onOpenRedlineModal, onViewEmailChain,
@@ -104,9 +104,9 @@ export default function BuyerCard({
         {b.hasNewReply && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#fef9c3', border: '1px solid #fde047', borderRadius: 5, padding: '2px 6px', marginBottom: 6 }}>
             <span style={{ fontSize: 9, fontWeight: 700, color: '#854d0e', letterSpacing: 0.3 }}>Reply</span>
-            {onDismissNewReply && (
+            {onDismissNewReply && b.id && (
               <button
-                onClick={e => { e.stopPropagation(); onDismissNewReply(); }}
+                onClick={e => { e.stopPropagation(); onDismissNewReply(b.id!); }}
                 style={{ fontSize: 9, color: '#92400e', background: 'none', border: 'none', cursor: 'pointer', padding: 0, lineHeight: 1, fontWeight: 700 }}
               >✕</button>
             )}
@@ -210,3 +210,5 @@ export default function BuyerCard({
     </div>
   );
 }
+
+export default React.memo(BuyerCard);

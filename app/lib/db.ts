@@ -83,6 +83,9 @@ function initializeSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
     CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip, attempted_at);
     CREATE INDEX IF NOT EXISTS idx_buyers_deal_id ON buyers(deal_id);
+    -- activity_log is append-only and queried by deal_id + created_at (deal log,
+    -- /api/activity, weekly-review). Without this every read is a full table scan.
+    CREATE INDEX IF NOT EXISTS idx_activity_deal_time ON activity_log(deal_id, created_at);
 
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
@@ -128,6 +131,9 @@ function initializeSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_email_events_deal ON email_events(deal_id);
     CREATE INDEX IF NOT EXISTS idx_email_events_buyer ON email_events(buyer_id);
     CREATE INDEX IF NOT EXISTS idx_email_events_buyer_dir_time ON email_events(buyer_id, direction, received_at DESC);
+    -- weekly-review filters globally on classified_status + received_at window; the
+    -- buyer-leading index above can't serve those, so add a status/time index.
+    CREATE INDEX IF NOT EXISTS idx_email_events_status_time ON email_events(classified_status, received_at);
 
     CREATE TABLE IF NOT EXISTS transcripts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,7 +149,34 @@ function initializeSchema(db: Database.Database) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_transcripts_buyer ON transcripts(buyer_id);
+
+    -- TEST-ONLY: a local stand-in for the Zoho "inbox". Rows here are mocked
+    -- inbound replies for a seeded test deal. When a deal has any rows in this
+    -- table, GET /api/emails/sync processes these instead of calling Zoho, so the
+    -- real Sync Replies button can be exercised end-to-end without a live CRM.
+    CREATE TABLE IF NOT EXISTS mock_inbound_emails (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id TEXT NOT NULL UNIQUE,
+      deal_id INTEGER NOT NULL,
+      buyer_id INTEGER NOT NULL,
+      subject TEXT DEFAULT '',
+      body TEXT DEFAULT '',
+      from_email TEXT DEFAULT '',
+      has_attachment INTEGER DEFAULT 0,
+      received_at TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (deal_id) REFERENCES deals(id) ON DELETE CASCADE,
+      FOREIGN KEY (buyer_id) REFERENCES buyers(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_mock_inbound_deal  ON mock_inbound_emails(deal_id);
+    CREATE INDEX IF NOT EXISTS idx_mock_inbound_buyer ON mock_inbound_emails(buyer_id);
   `);
+
+  // Double-clicking Save (or Save racing a send) used to insert the same buyer
+  // twice. Guarded so installs that already contain duplicates keep working —
+  // POST /api/buyers also dedups via SELECT-before-INSERT, which covers those.
+  try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_buyers_deal_email ON buyers(deal_id, email)'); } catch {}
 
   // Safe column migration for email_events (for installs before has_attachment was added)
   try { db.exec('ALTER TABLE email_events ADD COLUMN has_attachment INTEGER DEFAULT 0'); } catch {}

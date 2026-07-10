@@ -1,8 +1,9 @@
 'use client';
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useTemplates } from './context/TemplatesContext';
 import { COLORS } from './lib/colors';
 import { mapBuyer, sendViaZoho } from './lib/clientApi';
+import { mapPool } from './lib/syncHelpers';
 import { postActivity } from './lib/activityClient';
 import { navGuard } from './lib/navGuard';
 import Spinner from './components/Spinner';
@@ -28,6 +29,36 @@ const KANBAN_COLS: {
   { bucket: 'safebox',  label: '⚠ Safebox',  color: '#c2410c', bg: '#fff7ed', cardBg: '#fff7ed', cardBorder: '#fed7aa', avatarBg: '#c2410c', dropBorder: '#f97316', empty: 'No unclassified replies.' },
 ];
 
+type ToastState = { msg: string; tone: 'ok' | 'err' | 'info' } | null;
+
+// Bulk teaser sends each upload the attachments and hit Zoho — cap how many
+// run at once so a 50-buyer deal doesn't fire 50 concurrent uploads.
+const SEND_CONCURRENCY = 4;
+
+// Hoisted out of Home so it isn't redeclared as a new component identity on every
+// render (which forced React to unmount/remount it each time).
+function Toast({ toast }: { toast: ToastState }) {
+  if (!toast) return null;
+  const TONE = {
+    ok:   { bg: '#064e3b', border: '#065f46', icon: '✓ ' },
+    err:  { bg: '#7f1d1d', border: '#991b1b', icon: '✗ ' },
+    info: { bg: '#1e3a6e', border: '#2c4f8f', icon: '↻ ' },
+  }[toast.tone];
+  return (
+    <div style={{
+      position: 'fixed', bottom: 28, left: '50%', transform: 'translateX(-50%)',
+      background: TONE.bg,
+      color: '#fff', borderRadius: 10, padding: '11px 22px',
+      fontSize: 13, fontWeight: 500, zIndex: 3000,
+      boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
+      maxWidth: 460, textAlign: 'center', lineHeight: 1.5,
+      border: `1px solid ${TONE.border}`,
+    }}>
+      {TONE.icon}{toast.msg}
+    </div>
+  );
+}
+
 export default function Home() {
   const [view, setView] = useState<'dashboard' | 'deal'>('dashboard');
   const [modal, setModal] = useState<Modal>(null);
@@ -36,6 +67,7 @@ export default function Home() {
   const [sendingTeaser, setSendingTeaser] = useState(false);
   const [teaserSelected, setTeaserSelected] = useState<Set<string>>(new Set());
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [resendingAll, setResendingAll] = useState(false);
   const [movingBuyer, setMovingBuyer] = useState<number | null>(null);
   const [dragOverBucket, setDragOverBucket] = useState<NdaBucket | null>(null);
@@ -154,7 +186,6 @@ export default function Home() {
         .then(data => { if (data.deal?.buyers) setBuyers((data.deal.buyers as Record<string, unknown>[]).map(mapBuyer)); })
         .catch(() => {});
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, dealMode, activeDeal?.id]);
 
   const loadCrmContacts = async (pageNum: number, searchStr: string, append: boolean) => {
@@ -296,45 +327,27 @@ export default function Home() {
   const parseImportFile = async (file: File) => {
     setImportError(null);
     setImportPreviewRows([]);
-    const fname = file.name.toLowerCase();
     try {
-      if (fname.endsWith('.csv')) {
-        const text = await file.text();
-        const lines = text.trim().split(/\r?\n/);
-        if (lines.length < 2) throw new Error('CSV needs a header row and at least one data row');
-        const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, '').toLowerCase());
-        const findIdx = (candidates: string[]) => headers.findIndex(h => candidates.some(c => h.includes(c)));
-        const nameIdx = findIdx(['name', 'full_name', 'contact', 'first']);
-        const emailIdx = findIdx(['email']);
-        const companyIdx = findIdx(['company', 'firm', 'account', 'organization']);
-        if (emailIdx === -1) throw new Error('Could not find an email column');
-        const parsed = lines.slice(1)
-          .map(line => {
-            const vals = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''));
-            return { name: nameIdx >= 0 ? vals[nameIdx] || '' : '', email: vals[emailIdx] || '', company: companyIdx >= 0 ? vals[companyIdx] || '' : '' };
-          })
-          .filter(r => r.email.includes('@'));
-        if (parsed.length === 0) throw new Error('No valid email addresses found');
-        setImportPreviewRows(parsed);
-      } else {
-        const XLSX = await import('xlsx');
-        const buffer = await file.arrayBuffer();
-        const wb = XLSX.read(buffer, { type: 'array' });
-        const sheet = wb.Sheets[wb.SheetNames[0]];
-        const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
-        if (data.length === 0) throw new Error('No data found in the spreadsheet');
-        const keys = Object.keys(data[0]);
-        const findKey = (candidates: string[]) => keys.find(k => candidates.some(c => k.toLowerCase().includes(c))) ?? '';
-        const nameKey = findKey(['name', 'full name', 'full_name', 'contact', 'first']);
-        const emailKey = findKey(['email']);
-        const companyKey = findKey(['company', 'firm', 'account', 'organization']);
-        if (!emailKey) throw new Error('Could not find an email column');
-        const parsed = data
-          .map(r => ({ name: nameKey ? String(r[nameKey] ?? '') : '', email: String(r[emailKey] ?? ''), company: companyKey ? String(r[companyKey] ?? '') : '' }))
-          .filter(r => r.email.includes('@'));
-        if (parsed.length === 0) throw new Error('No valid email addresses found');
-        setImportPreviewRows(parsed);
-      }
+      // CSV goes through the same xlsx parser as spreadsheets — the old
+      // hand-rolled split(',') broke on quoted fields like "Smith, John".
+      const XLSX = await import('xlsx');
+      const wb = file.name.toLowerCase().endsWith('.csv')
+        ? XLSX.read(await file.text(), { type: 'string' })
+        : XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      if (data.length === 0) throw new Error('No data found in the file');
+      const keys = Object.keys(data[0]);
+      const findKey = (candidates: string[]) => keys.find(k => candidates.some(c => k.toLowerCase().includes(c))) ?? '';
+      const nameKey = findKey(['name', 'full name', 'full_name', 'contact', 'first']);
+      const emailKey = findKey(['email']);
+      const companyKey = findKey(['company', 'firm', 'account', 'organization']);
+      if (!emailKey) throw new Error('Could not find an email column');
+      const parsed = data
+        .map(r => ({ name: nameKey ? String(r[nameKey] ?? '').trim() : '', email: String(r[emailKey] ?? '').trim(), company: companyKey ? String(r[companyKey] ?? '').trim() : '' }))
+        .filter(r => r.email.includes('@'));
+      if (parsed.length === 0) throw new Error('No valid email addresses found');
+      setImportPreviewRows(parsed);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Failed to parse file');
     }
@@ -469,7 +482,7 @@ export default function Home() {
     await loadDeals();
   };
 
-  const moveBuyer = async (buyerId: number, target: NdaBucket, pin = true) => {
+  const moveBuyer = useCallback(async (buyerId: number, target: NdaBucket, pin = true) => {
     const buyer = buyers.find(b => b.id === buyerId);
     if (!buyer) return;
     const prevBucket: string = buyer.replyType
@@ -481,7 +494,9 @@ export default function Home() {
       target === 'redlined' ? 'redlined' :
       target === 'declined' ? 'declined' : '';
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const body: Record<string, unknown> = { replyType, pinned: pin ? 1 : 0 };
+    // A manual move means the reply has been looked at — clear the "Reply" tag
+    // so it can't survive the move (e.g. safebox → noReply left it stuck on).
+    const body: Record<string, unknown> = { replyType, pinned: pin ? 1 : 0, hasNewReply: false };
     if (target === 'cimSent') body.cimStatus = 'sent';
     else if (target === 'signed') body.cimStatus = 'none';
     if (target === 'noReply') body.lastReplyAt = '';
@@ -502,22 +517,23 @@ export default function Home() {
         cimStatus: target === 'cimSent' ? 'sent' : target === 'signed' ? 'none' : b.cimStatus,
         lastReplyAt: target === 'noReply' ? '' : (target === 'safebox' && !b.lastReplyAt ? now : b.lastReplyAt),
         pinned: pin,
+        hasNewReply: false,
       };
     }));
     setMovingBuyer(null);
     setDraggingBuyerId(null);
-  };
+  }, [buyers, activeDeal?.id]);
 
-  const dismissNewReply = async (buyerId: number) => {
+  const dismissNewReply = useCallback(async (buyerId: number) => {
     await fetch(`/api/buyers/${buyerId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ hasNewReply: false }),
     });
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, hasNewReply: false } : b));
-  };
+  }, []);
 
-  const unpinBuyer = async (buyerId: number) => {
+  const unpinBuyer = useCallback(async (buyerId: number) => {
     await fetch(`/api/buyers/${buyerId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -528,23 +544,55 @@ export default function Home() {
     }
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, pinned: false } : b));
     setMovingBuyer(null);
-  };
+  }, [activeDeal?.id]);
 
   const syncReplies = async () => {
     if (!activeDeal?.id) { showToast('Save the deal first before syncing replies', false); return; }
     setIsSyncing(true);
+    setSyncProgress(null);
     try {
-      const syncRes = await fetch(`/api/emails/sync?dealId=${activeDeal.id}`);
-      const syncData = await syncRes.json();
-      if (syncData.error) throw new Error(syncData.error);
+      const res = await fetch(`/api/emails/sync?dealId=${activeDeal.id}`);
 
+      // Validation / lock-conflict / auth failures come back as plain JSON.
+      if (!(res.headers.get('content-type') || '').includes('ndjson')) {
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 409) { showToast('A sync is already running for this deal', 'info'); return; }
+        throw new Error(data.error || 'Sync failed — check Zoho connection');
+      }
+
+      // NDJSON progress stream — one JSON event per line.
+      let summary: { updated: number } | null = null;
+      let streamErr: string | null = null;
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let ev: { type: string; done?: number; total?: number; updated?: number; message?: string };
+          try { ev = JSON.parse(line); } catch { continue; }
+          if (ev.type === 'start')         setSyncProgress({ done: 0, total: ev.total ?? 0 });
+          else if (ev.type === 'progress') setSyncProgress({ done: ev.done ?? 0, total: ev.total ?? 0 });
+          else if (ev.type === 'done')     summary = { updated: ev.updated ?? 0 };
+          else if (ev.type === 'error')    streamErr = ev.message ?? 'Sync failed';
+        }
+      }
+      if (streamErr) throw new Error(streamErr);
+
+      // Authoritative refresh — the stream events are progress only; the deal
+      // fetch is the source of truth for the board.
       const dealRes = await fetch(`/api/deals/${activeDeal.id}`);
       const dealData = await dealRes.json();
       if (dealData.deal?.buyers) {
         setBuyers((dealData.deal.buyers as Record<string, unknown>[]).map(mapBuyer));
       }
 
-      const { updated } = syncData as { updated: number };
+      const updated = summary?.updated ?? 0;
       showToast(
         updated > 0
           ? `${updated} buyer${updated > 1 ? 's' : ''} updated from replies`
@@ -555,6 +603,7 @@ export default function Home() {
       showToast(err instanceof Error ? err.message : 'Sync failed — check Zoho connection', false);
     } finally {
       setIsSyncing(false);
+      setSyncProgress(null);
     }
   };
 
@@ -580,7 +629,7 @@ export default function Home() {
     const { dealId, currentBuyers } = await ensureSaved();
     const targetBuyers = currentBuyers.filter(b => teaserSelected.has(b.email));
 
-    sendResults = await Promise.all(targetBuyers.map(async (buyer) => {
+    sendResults = await mapPool(targetBuyers, SEND_CONCURRENCY, async (buyer) => {
       const draft = draftTemplates[buyer.email];
       const { subject, body } = draft ?? resolveTemplate('teaser', buyer.name);
       try {
@@ -593,7 +642,7 @@ export default function Home() {
       } catch {
         return false;
       }
-    }));
+    });
 
     const successCount = sendResults.filter(Boolean).length;
     const failCount = sendResults.length - successCount;
@@ -642,7 +691,16 @@ export default function Home() {
     }
   };
 
-  const openResend = (i: number) => {
+  const resolveTemplate = useCallback((type: keyof Templates, bName?: string) => {
+    const t = templates[type];
+    const replace = (s: string) => s
+      .replaceAll('[Deal Name]', dealName || 'the deal')
+      .replaceAll('[Buyer Name]', bName || '[Buyer Name]')
+      .replaceAll('[Signature]', company.signature);
+    return { subject: replace(t.subject), body: replace(t.body) };
+  }, [templates, dealName, company]);
+
+  const openResend = useCallback((i: number) => {
     const buyer = buyers[i];
     if (!buyer) return;
     const { subject, body } = resolveTemplate('teaser', buyer.name);
@@ -651,7 +709,7 @@ export default function Home() {
     setComposeExtraFile(null);
     setComposeSending(false);
     setModal({ type: 'compose', emailType: 'teaser', buyerIndex: i, fresh: true });
-  };
+  }, [buyers, resolveTemplate]);
 
   const resendTeaserAll = async () => {
     if (!teaserFile) {
@@ -666,21 +724,30 @@ export default function Home() {
     if (noReply.length === 0) return;
     setResendingAll(true);
     const dealId = activeDeal?.id ?? 0;
-    const resendResults = await Promise.all(noReply.map(async (buyer) => {
-      const { subject, body } = resolveTemplate('teaser', buyer.name);
-      const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
-      if (result.success && buyer.id) {
-        postActivity(dealId, buyer.id, 'teaser_resent', buyer.email);
-      }
-      return result.success;
-    }));
-    const success = resendResults.filter(Boolean).length;
-    const fail = resendResults.filter(r => !r).length;
-    setResendingAll(false);
-    showToast(
-      fail === 0 ? `Teaser resent to ${success} buyer${success !== 1 ? 's' : ''}` : `${success} sent, ${fail} failed`,
-      fail === 0,
-    );
+    try {
+      // Per-buyer try/catch so one network failure doesn't reject the whole
+      // batch and hide the sends that succeeded.
+      const resendResults = await mapPool(noReply, SEND_CONCURRENCY, async (buyer) => {
+        try {
+          const { subject, body } = resolveTemplate('teaser', buyer.name);
+          const result = await sendViaZoho({ emailType: 'teaser', buyer, dealId, dealName, subject: `Follow-Up: ${subject}`, body, files: [teaserFile, ndaFile], fresh: true });
+          if (result.success && buyer.id) {
+            postActivity(dealId, buyer.id, 'teaser_resent', buyer.email);
+          }
+          return result.success;
+        } catch {
+          return false;
+        }
+      });
+      const success = resendResults.filter(Boolean).length;
+      const fail = resendResults.filter(r => !r).length;
+      showToast(
+        fail === 0 ? `Teaser resent to ${success} buyer${success !== 1 ? 's' : ''}` : `${success} sent, ${fail} failed`,
+        fail === 0,
+      );
+    } finally {
+      setResendingAll(false);
+    }
   };
 
   const replyToRedline = async (buyerIndex: number, decision: 'accept' | 'decline') => {
@@ -721,20 +788,11 @@ export default function Home() {
     }
   };
 
-  const resolveTemplate = (type: keyof Templates, bName?: string) => {
-    const t = templates[type];
-    const replace = (s: string) => s
-      .replaceAll('[Deal Name]', dealName || 'the deal')
-      .replaceAll('[Buyer Name]', bName || '[Buyer Name]')
-      .replaceAll('[Signature]', company.signature);
-    return { subject: replace(t.subject), body: replace(t.body) };
-  };
-
-  const openEmailChain = (buyerIndex: number) => {
+  const openEmailChain = useCallback((buyerIndex: number) => {
     setModal({ type: 'email_chain', buyerIndex });
-  };
+  }, []);
 
-  const openRedlineModal = (buyerIndex: number, decision: 'accept' | 'decline') => {
+  const openRedlineModal = useCallback((buyerIndex: number, decision: 'accept' | 'decline') => {
     const buyer = buyers[buyerIndex];
     const templateKey = decision === 'accept' ? 'redline_accept' : 'redline_decline';
     const { subject, body } = resolveTemplate(templateKey, buyer?.name);
@@ -745,9 +803,9 @@ export default function Home() {
     setRedlineBody(body);
     setRedlineFile(null);
     setModal({ type: 'redline_confirm', buyerIndex, decision });
-  };
+  }, [buyers, resolveTemplate]);
 
-  const openCompose = (emailType: keyof Templates, buyerIndex: number, editOnly?: boolean) => {
+  const openCompose = useCallback((emailType: keyof Templates, buyerIndex: number, editOnly?: boolean) => {
     const buyer = buyers[buyerIndex];
     const draft = editOnly ? draftTemplates[buyer?.email ?? ''] : null;
     const { subject, body } = draft ?? resolveTemplate(emailType, buyer?.name);
@@ -760,7 +818,7 @@ export default function Home() {
     setComposeExtraFile(null);
     setComposeSending(false);
     setModal({ type: 'compose', emailType, buyerIndex, editOnly });
-  };
+  }, [buyers, draftTemplates, resolveTemplate]);
 
   const saveDraft = (subject: string, body: string, buyerIndex: number) => {
     const buyer = buyers[buyerIndex];
@@ -832,28 +890,6 @@ export default function Home() {
     } finally {
       setComposeSending(false);
     }
-  };
-
-  const Toast = () => {
-    if (!toast) return null;
-    const TONE = {
-      ok:   { bg: '#064e3b', border: '#065f46', icon: '✓ ' },
-      err:  { bg: '#7f1d1d', border: '#991b1b', icon: '✗ ' },
-      info: { bg: '#1e3a6e', border: '#2c4f8f', icon: '↻ ' },
-    }[toast.tone];
-    return (
-    <div style={{
-      position: 'fixed', bottom: 28, left: '50%', transform: 'translateX(-50%)',
-      background: TONE.bg,
-      color: '#fff', borderRadius: 10, padding: '11px 22px',
-      fontSize: 13, fontWeight: 500, zIndex: 3000,
-      boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
-      maxWidth: 460, textAlign: 'center', lineHeight: 1.5,
-      border: `1px solid ${TONE.border}`,
-    }}>
-      {TONE.icon}{toast.msg}
-    </div>
-    );
   };
 
   const modalCtx: ModalCtx = {
@@ -983,7 +1019,7 @@ export default function Home() {
           </div>
         </div>
 
-        <Toast />
+        <Toast toast={toast} />
         <style>{`
           * { box-sizing: border-box; }
           body { margin: 0; }
@@ -1127,7 +1163,9 @@ export default function Home() {
                 </div>
                 <button onClick={syncReplies} disabled={isSyncing}
                   style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, padding: '7px 14px', borderRadius: 8, border: `1px solid ${COLORS.border}`, background: COLORS.white, color: COLORS.text, cursor: isSyncing ? 'not-allowed' : 'pointer', opacity: isSyncing ? 0.6 : 1, fontWeight: 600 }}>
-                  {isSyncing ? <><Spinner />Syncing…</> : '↩ Sync Replies'}
+                  {isSyncing
+                    ? <><Spinner />{syncProgress && syncProgress.total > 0 ? `Syncing ${syncProgress.done}/${syncProgress.total}…` : 'Syncing…'}</>
+                    : '↩ Sync Replies'}
                 </button>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr 1fr', gap: 14, alignItems: 'flex-start', marginBottom: '1.25rem' }}>
@@ -1160,7 +1198,7 @@ export default function Home() {
                                   onViewEmailChain={openEmailChain}
                                   onMoveBuyer={moveBuyer} onUnpinBuyer={unpinBuyer}
                                   onSetMovingBuyer={setMovingBuyer} onSetDraggingBuyerId={setDraggingBuyerId} onSetDragOverBucket={setDragOverBucket}
-                                  onDismissNewReply={b.id ? () => dismissNewReply(b.id!) : undefined}
+                                  onDismissNewReply={dismissNewReply}
                                   hideEmailActions={dealMode === 'hybrid'}
                                 />
                               </div>
@@ -1210,7 +1248,7 @@ export default function Home() {
         </div>
       </div>
 
-      <Toast />
+      <Toast toast={toast} />
       <style>{`
         * { box-sizing: border-box; }
         body { margin: 0; }

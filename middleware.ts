@@ -23,6 +23,11 @@ export function middleware(request: NextRequest) {
 
   // Basic format check — full DB validation happens in layout.tsx
   if (!token || !/^[0-9a-f]{64}$/.test(token)) {
+    // API calls get a JSON 401 the client can handle; redirecting them to
+    // /login would hand fetch() an HTML page and break res.json() parsing.
+    if (pathname.startsWith('/api/') || pathname === '/zoho' || pathname.startsWith('/zoho/')) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     const url = request.nextUrl.clone();
     url.pathname = '/login';
     return NextResponse.redirect(url);

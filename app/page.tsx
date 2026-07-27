@@ -122,11 +122,7 @@ export default function Home() {
   const [importError, setImportError] = useState<string | null>(null);
   const [trackingSearch, setTrackingSearch] = useState('');
 
-  const [buyerSource, setBuyerSource] = useState<'crm' | 'campaign' | 'import'>('crm');
-  const [campaignLists, setCampaignLists] = useState<{ listKey: string; name: string; subscriberCount: number }[]>([]);
-  const [campaignListsLoading, setCampaignListsLoading] = useState(false);
-  const [selectedCampaignKey, setSelectedCampaignKey] = useState('');
-  const [campaignContactsLoading, setCampaignContactsLoading] = useState(false);
+  const [buyerSource, setBuyerSource] = useState<'crm' | 'import'>('crm');
 
   // Server rows win, but never drop buyers that only exist locally (added but not
   // yet saved) — a DB refetch racing an unsaved addition must not silently delete it.
@@ -182,7 +178,7 @@ export default function Home() {
 
   useEffect(() => {
     if (step === 1) {
-      setCrmSearch(''); setCrmSelected(new Map()); setBuyerSource('crm'); setSelectedCampaignKey('');
+      setCrmSearch(''); setCrmSelected(new Map()); setBuyerSource('crm');
       loadCrmContacts(1, '', false);
     }
     // Reload buyers from server whenever the tracking step is active and a deal ID is known.
@@ -227,37 +223,6 @@ export default function Home() {
     }
   };
 
-  const loadCampaignLists = async () => {
-    setCampaignListsLoading(true);
-    try {
-      const res = await fetch('/zoho/campaigns');
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      setCampaignLists(data.lists || []);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load campaign lists', false);
-    } finally {
-      setCampaignListsLoading(false);
-    }
-  };
-
-  const loadCampaignContacts = async (listKey: string) => {
-    setSelectedCampaignKey(listKey);
-    setCrmContacts([]);
-    setCrmHasMore(false);
-    setCampaignContactsLoading(true);
-    try {
-      const res = await fetch(`/zoho/campaigns/${encodeURIComponent(listKey)}`);
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      setCrmContacts(data.contacts || []);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load campaign contacts', false);
-    } finally {
-      setCampaignContactsLoading(false);
-    }
-  };
-
   const ensureSaved = async (): Promise<{ dealId: number; currentBuyers: Buyer[] }> => {
     const stageMap: Record<number, Deal['stage']> = dealMode === 'automatic'
       ? { 0: 'upload', 1: 'upload', 2: 'outreach', 3: 'nda', 4: 'complete' }
@@ -265,7 +230,7 @@ export default function Home() {
     const currentStage = stageMap[step];
 
     if (activeDeal && activeDeal.id > 0) {
-      const [, updatedBuyers] = await Promise.all([
+      const [dealRes, updatedBuyers] = await Promise.all([
         fetch(`/api/deals/${activeDeal.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -288,12 +253,14 @@ export default function Home() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ dealId: activeDeal.id, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
           });
+          if (!br.ok) throw new Error(`Failed to save buyer ${buyer.email}`);
           const bd = await br.json();
           return { ...buyer, id: bd.buyer.id } as Buyer;
         }
         return buyer;
       })),
       ]);
+      if (!dealRes.ok) throw new Error('Failed to save the deal');
       const idMap = new Map(updatedBuyers.map(b => [b.email, b.id]));
       setBuyers(prev => prev.map(b => !b.id && idMap.has(b.email) ? { ...b, id: idMap.get(b.email) } : b));
       return { dealId: activeDeal.id, currentBuyers: updatedBuyers };
@@ -312,6 +279,7 @@ export default function Home() {
           mode: dealMode,
         }),
       });
+      if (!res.ok) throw new Error('Failed to create the deal');
       const data = await res.json();
       const newId: number = data.deal.id;
       const savedBuyers = await Promise.all(buyers.map(async (buyer) => {
@@ -320,6 +288,7 @@ export default function Home() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ dealId: newId, name: buyer.name, email: buyer.email, company: buyer.company, zohoRecordId: buyer.zohoRecordId, zohoModule: buyer.zohoModule }),
         });
+        if (!br.ok) throw new Error(`Failed to save buyer ${buyer.email}`);
         const bd = await br.json();
         return { ...buyer, id: bd.buyer.id } as Buyer;
       }));
@@ -377,24 +346,67 @@ export default function Home() {
     setImportFile(null);
   };
 
+  // useCallback so the buyer-mutation callbacks below can list it as a dep
+  // without being recreated (and re-rendering every card) each render.
+  const showToast = useCallback((msg: string, ok: boolean | 'info') => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ msg, tone: ok === 'info' ? 'info' : ok ? 'ok' : 'err' });
+    toastTimer.current = setTimeout(() => setToast(null), 4000);
+  }, []);
+
+  // Shared PUT for buyer mutations. Local state only updates after the server
+  // accepts the change, and every failure surfaces a toast — a rejected write
+  // must never look like success (the manual-mode Signed checkbox once no-oped
+  // silently for exactly this reason).
+  const putBuyer = useCallback(async (buyerId: number, body: Record<string, unknown>): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/buyers/${buyerId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Failed to update buyer — try again', false);
+        return false;
+      }
+      return true;
+    } catch {
+      showToast('Failed to update buyer — check your connection and try again', false);
+      return false;
+    }
+  }, [showToast]);
+
+  // DELETE counterpart of putBuyer, shared with the Add Buyers and manual
+  // tracking tables so their removals also surface failures.
+  const deleteBuyer = useCallback(async (buyerId: number): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/buyers/${buyerId}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Failed to remove buyer — try again', false);
+        return false;
+      }
+      return true;
+    } catch {
+      showToast('Failed to remove buyer — check your connection and try again', false);
+      return false;
+    }
+  }, [showToast]);
+
   const updateBuyerField = async (buyerId: number, field: string, value: string) => {
     const oldBuyer = buyers.find(b => b.id === buyerId);
-    const res = await fetch(`/api/buyers/${buyerId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [field]: value }),
-    });
-    if (!res.ok) return;
+    if (!(await putBuyer(buyerId, { [field]: value }))) return;
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, [field]: value } : b));
     const dealId = activeDeal?.id;
     if (dealId) {
       const action =
-        (field === 'ndaStatus' && value === 'signed')   ? 'nda_signed' :
-        (field === 'ndaStatus' && value === 'declined') ? 'nda_declined' :
-        (field === 'cimStatus' && value === 'sent')     ? 'cim_sent' :
-        field === 'teaserStatus'                         ? 'teaser_status_changed' :
-        field === 'ndaStatus'                            ? 'nda_status_changed' :
-        field === 'cimStatus'                            ? 'cim_status_changed' : null;
+        (field === 'ndaStatus' && value === 'nda_signed') ? 'nda_signed' :
+        (field === 'ndaStatus' && value === 'declined')   ? 'nda_declined' :
+        (field === 'cimStatus' && value === 'sent')       ? 'cim_sent' :
+        field === 'teaserStatus'                           ? 'teaser_status_changed' :
+        field === 'ndaStatus'                              ? 'nda_status_changed' :
+        field === 'cimStatus'                              ? 'cim_status_changed' : null;
       if (action) {
         const from = oldBuyer ? (oldBuyer as Record<string, unknown>)[field] as string | undefined : undefined;
         postActivity(dealId, buyerId, action, JSON.stringify({ from: from ?? '', to: value }));
@@ -403,18 +415,8 @@ export default function Home() {
   };
 
   const updateBuyerFields = async (buyerId: number, fields: Partial<Pick<Buyer, 'teaserStatus' | 'ndaStatus' | 'cimStatus'>>) => {
-    await fetch(`/api/buyers/${buyerId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fields),
-    });
+    if (!(await putBuyer(buyerId, fields))) return;
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, ...fields } : b));
-  };
-
-  const showToast = (msg: string, ok: boolean | 'info') => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ msg, tone: ok === 'info' ? 'info' : ok ? 'ok' : 'err' });
-    toastTimer.current = setTimeout(() => setToast(null), 4000);
   };
 
   const steps = dealMode === 'automatic'
@@ -463,7 +465,14 @@ export default function Home() {
     // (previously it only guarded step 1, so Add Buyers → Send Teaser → Tracking
     // wiped freshly added buyers).
     if (i >= trackingStep && activeDeal?.id && buyers.some(b => !b.id)) {
-      await ensureSaved();
+      try {
+        await ensureSaved();
+      } catch {
+        // Don't advance: the tracking step refetches from the DB and would
+        // silently drop the buyers that just failed to save.
+        showToast('Failed to save buyers — check your connection and try again', false);
+        return;
+      }
     }
     setStep(i);
   };
@@ -505,7 +514,12 @@ export default function Home() {
   };
 
   const saveDeal = async () => {
-    await ensureSaved();
+    try {
+      await ensureSaved();
+    } catch {
+      showToast('Failed to save the deal — check your connection and try again', false);
+      return; // stay on the deal so nothing is lost
+    }
     setView('dashboard');
     await loadDeals();
   };
@@ -529,50 +543,41 @@ export default function Home() {
     else if (target === 'signed') body.cimStatus = 'none';
     if (target === 'noReply') body.lastReplyAt = '';
     else if (target === 'safebox' && !buyer.lastReplyAt) body.lastReplyAt = now;
-    await fetch(`/api/buyers/${buyerId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (activeDeal?.id) {
-      postActivity(activeDeal.id, buyerId, 'buyer_moved', JSON.stringify({ from: prevBucket, to: target }));
+    // Only reflect the move locally once the server accepted it — otherwise the
+    // card would visually change columns and snap back on the next refetch.
+    if (await putBuyer(buyerId, body)) {
+      if (activeDeal?.id) {
+        postActivity(activeDeal.id, buyerId, 'buyer_moved', JSON.stringify({ from: prevBucket, to: target }));
+      }
+      setBuyers(prev => prev.map(b => {
+        if (b.id !== buyerId) return b;
+        return {
+          ...b,
+          replyType: replyType as Buyer['replyType'],
+          cimStatus: target === 'cimSent' ? 'sent' : target === 'signed' ? 'none' : b.cimStatus,
+          lastReplyAt: target === 'noReply' ? '' : (target === 'safebox' && !b.lastReplyAt ? now : b.lastReplyAt),
+          pinned: pin,
+          hasNewReply: false,
+        };
+      }));
     }
-    setBuyers(prev => prev.map(b => {
-      if (b.id !== buyerId) return b;
-      return {
-        ...b,
-        replyType: replyType as Buyer['replyType'],
-        cimStatus: target === 'cimSent' ? 'sent' : target === 'signed' ? 'none' : b.cimStatus,
-        lastReplyAt: target === 'noReply' ? '' : (target === 'safebox' && !b.lastReplyAt ? now : b.lastReplyAt),
-        pinned: pin,
-        hasNewReply: false,
-      };
-    }));
     setMovingBuyer(null);
     setDraggingBuyerId(null);
-  }, [buyers, activeDeal?.id]);
+  }, [buyers, activeDeal?.id, putBuyer]);
 
   const dismissNewReply = useCallback(async (buyerId: number) => {
-    await fetch(`/api/buyers/${buyerId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hasNewReply: false }),
-    });
+    if (!(await putBuyer(buyerId, { hasNewReply: false }))) return;
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, hasNewReply: false } : b));
-  }, []);
+  }, [putBuyer]);
 
   const unpinBuyer = useCallback(async (buyerId: number) => {
-    await fetch(`/api/buyers/${buyerId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pinned: 0 }),
-    });
+    if (!(await putBuyer(buyerId, { pinned: 0 }))) { setMovingBuyer(null); return; }
     if (activeDeal?.id) {
       postActivity(activeDeal.id, buyerId, 'buyer_unpinned', '');
     }
     setBuyers(prev => prev.map(b => b.id === buyerId ? { ...b, pinned: false } : b));
     setMovingBuyer(null);
-  }, [activeDeal?.id]);
+  }, [activeDeal?.id, putBuyer]);
 
   const syncReplies = async () => {
     if (!activeDeal?.id) { showToast('Save the deal first before syncing replies', false); return; }
@@ -638,7 +643,14 @@ export default function Home() {
 
   const deleteDeal = async (id: number) => {
     if (!confirm('Delete this deal?')) return;
-    if (id > 0) await fetch(`/api/deals/${id}`, { method: 'DELETE' });
+    if (id > 0) {
+      try {
+        const res = await fetch(`/api/deals/${id}`, { method: 'DELETE' });
+        if (!res.ok) showToast('Failed to delete the deal — try again', false);
+      } catch {
+        showToast('Failed to delete the deal — check your connection and try again', false);
+      }
+    }
     await loadDeals();
   };
 
@@ -1071,7 +1083,7 @@ export default function Home() {
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {[
                   { label: 'Buyers',   value: buyers.length,                                                      color: COLORS.navy,  bg: '#e8eef7' },
-                  { label: 'Signed',   value: buyers.filter(b => b.replyType === 'signed' || b.ndaStatus === 'signed').length, color: '#065f46', bg: '#d1fae5' },
+                  { label: 'Signed',   value: buyers.filter(b => b.replyType === 'signed' || b.ndaStatus === 'nda_signed').length, color: '#065f46', bg: '#d1fae5' },
                   { label: 'Declined', value: buyers.filter(b => b.ndaStatus === 'declined').length,              color: '#991b1b',     bg: '#fef2f2' },
                   { label: 'CIM',      value: buyers.filter(b => b.cimStatus === 'sent').length,                  color: '#5b21b6',     bg: '#ede9fe' },
                   { label: 'Pending',  value: buyers.filter(b => b.ndaStatus === 'none').length, color: '#92400e', bg: '#fef3c7' },
@@ -1146,19 +1158,23 @@ export default function Home() {
               crmAppending={crmAppending}
               crmDebounceRef={crmDebounceRef} crmListRef={crmListRef}
               buyerSource={buyerSource} setBuyerSource={setBuyerSource}
-              campaignLists={campaignLists} campaignListsLoading={campaignListsLoading}
-              selectedCampaignKey={selectedCampaignKey} setSelectedCampaignKey={setSelectedCampaignKey}
-              campaignContactsLoading={campaignContactsLoading}
               importFile={importFile} setImportFile={setImportFile}
               importPreviewRows={importPreviewRows} setImportPreviewRows={setImportPreviewRows}
               importError={importError} setImportError={setImportError}
               loadCrmContacts={loadCrmContacts}
-              loadCampaignLists={loadCampaignLists}
-              loadCampaignContacts={loadCampaignContacts}
               parseImportFile={parseImportFile}
               confirmImport={confirmImport}
               onBack={() => setStep(0)}
-              onNext={dealMode === 'automatic' ? () => setStep(2) : async () => { await ensureSaved(); setStep(2); }}
+              onNext={dealMode === 'automatic' ? () => setStep(2) : async () => {
+                try {
+                  await ensureSaved();
+                } catch {
+                  showToast('Failed to save buyers — check your connection and try again', false);
+                  return;
+                }
+                setStep(2);
+              }}
+              onDeleteBuyer={deleteBuyer}
             />
           )}
 
@@ -1253,6 +1269,7 @@ export default function Home() {
               setTrackingSearch={setTrackingSearch}
               updateBuyerField={updateBuyerField}
               updateBuyerFields={updateBuyerFields}
+              onDeleteBuyer={deleteBuyer}
               onBack={() => setStep(1)}
               onNext={() => setStep(3)}
             />

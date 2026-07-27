@@ -125,16 +125,160 @@ async function fetchContactEmails(contactId: string, module: string, accessToken
   return all;
 }
 
-// TEST-ONLY mock sync. Mirrors the real per-email logic below (dedup on
-// message_id via email_events, classify, stamp last_reply_at, promote
-// reply_type, escalate nda_status) but reads pre-seeded replies from
-// mock_inbound_emails instead of hitting Zoho. Activated only when the deal has
-// rows in that table, so production deals never reach this path.
-function runMockSync(
+// One inbound email, normalized from either Zoho or the mock table.
+type InboundEmail = {
+  messageId: string;
+  subject: string;
+  fromEmail: string;
+  hasAttachment: boolean;
+  receivedAt: string;
+};
+
+type SeenRow = { id: number; has_attachment: number; classified_status: string };
+
+// Zoho reports attachments in several shapes depending on API version/endpoint.
+function zohoHasAttachment(email: ZohoEmail): boolean {
+  return (
+    (Array.isArray(email.attachments) && email.attachments.length > 0) ||
+    (Array.isArray(email.attachment) && email.attachment.length > 0) ||
+    email.has_attachment === true || email.has_attachment === 1 ||
+    (typeof email.attachment_count === 'number' && email.attachment_count > 0)
+  );
+}
+
+// The per-email pipeline shared by all three sync paths (mock, main Zoho loop,
+// domain expansion): dedup on zoho_message_id, classify, stamp last_reply_at,
+// promote reply_type by rank, escalate nda_status. Previously each path carried
+// a hand-copied version of this transaction and they had started to drift.
+function makeEmailProcessor(
+  db: ReturnType<typeof getDb>,
+  dealId: number,
+  batchId: string,
+  updatedBuyerIds: Set<number>,
+) {
+  const insertActivity = db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)');
+  const seenCheck   = db.prepare('SELECT id, has_attachment, classified_status FROM email_events WHERE zoho_message_id = ?');
+  const insertEvent = db.prepare(`
+    INSERT OR IGNORE INTO email_events
+      (zoho_message_id, deal_id, buyer_id, direction, classified_status, subject, received_at, has_attachment, from_email, body)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const fixAttachment  = db.prepare('UPDATE email_events SET has_attachment = 1 WHERE zoho_message_id = ?');
+  const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
+  const updateReplyStamp = db.prepare("UPDATE buyers SET last_reply_at = ? WHERE id = ? AND (last_reply_at = '' OR last_reply_at < ?)");
+  const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
+  const setHasNewReply = db.prepare('UPDATE buyers SET has_new_reply = ? WHERE id = ?');
+  const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");
+
+  const toReplyType = (status: string): 'signed' | 'redlined' | 'declined' | null =>
+    status === 'nda_signed' ? 'signed' :
+    status === 'redlined'   ? 'redlined' :
+    status === 'declined'   ? 'declined' : null;
+
+  // Already-processed email: fix a stale attachment flag; when healReplyState is
+  // set (main pass — the event belongs to this buyer's own record), also restore
+  // last_reply_at and reply_type if a manual move that got unpinned cleared them.
+  function processSeen(buyer: BuyerRow, email: InboundEmail, seen: SeenRow, healReplyState: boolean) {
+    if (seen.has_attachment === 0 && email.hasAttachment) fixAttachment.run(email.messageId);
+    if (!healReplyState || buyer.pinned) return;
+    updateReplyStamp.run(email.receivedAt, buyer.id, email.receivedAt);
+    const seenReplyType = toReplyType(seen.classified_status);
+    if (seenReplyType) {
+      const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
+      const seenRank = REPLY_RANK[seenReplyType] ?? 0;
+      const shouldHeal = seenRank > currentRank || (seenRank === currentRank && seenReplyType !== buyer.reply_type && seenRank > 0);
+      if (shouldHeal) {
+        setReplyType.run(seenReplyType, buyer.id);
+        buyer.reply_type = seenReplyType;
+      }
+    }
+  }
+
+  // `getBody` is lazy so the Zoho paths only pay the extra body-fetch round-trip
+  // for emails that aren't already in the ledger.
+  async function process(
+    buyer: BuyerRow,
+    email: InboundEmail,
+    getBody: () => Promise<string>,
+    opts: { healReplyState: boolean; activityAction: string; activityDetails?: Record<string, unknown> },
+  ): Promise<void> {
+    const seen = seenCheck.get(email.messageId) as SeenRow | undefined;
+    if (seen) {
+      processSeen(buyer, email, seen, opts.healReplyState);
+      return;
+    }
+
+    const body = await getBody();
+
+    // Auto-replies (OOO, after-hours) go straight to safebox — skip the classifier
+    // so they can never be miscategorised as declined/signed/redlined.
+    const autoReply = isAutoReply(email.subject, body);
+    const rawStatus = autoReply ? 'replied' : classifyEmail(email.subject, body);
+    // nda_signed keywords without an attachment → route to safebox for manual review
+    const status = (rawStatus === 'nda_signed' && !email.hasAttachment) ? 'replied' : rawStatus;
+    // Only promote reply_type when the classifier is confident (hit MIN_SCORE);
+    // sub-threshold emails (replied / no_response) stay in the safebox for review.
+    const classifiedReplyType = toReplyType(status);
+
+    const tx = db.transaction(() => {
+      // Always log the email event regardless of pin state.
+      insertEvent.run(email.messageId, dealId, buyer.id, 'in', status, email.subject, email.receivedAt, email.hasAttachment ? 1 : 0, email.fromEmail, body);
+
+      // Pinned buyers are manually classified — skip all field updates so
+      // sync can never overwrite a manual placement.
+      if (buyer.pinned) return;
+
+      // Stamp last_reply_at with the most recent matching reply
+      updateReplyStamp.run(email.receivedAt, buyer.id, email.receivedAt);
+
+      // Update reply_type — never downgrade to declined, but signed↔redlined is bidirectional
+      let bucketMoved = false;
+      if (classifiedReplyType) {
+        const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
+        const newRank = REPLY_RANK[classifiedReplyType] ?? 0;
+        const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
+        if (shouldUpdate) {
+          setReplyType.run(classifiedReplyType, buyer.id);
+          setHasNewReply.run(0, buyer.id);
+          buyer.reply_type = classifiedReplyType;
+          bucketMoved = true;
+          // A bucket move IS an update — count it in the "N buyers updated" toast.
+          updatedBuyerIds.add(buyer.id);
+          insertActivity.run(dealId, buyer.id, opts.activityAction, JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject, ...opts.activityDetails }));
+        }
+      }
+
+      // Show a "Reply" tag on the card only when a reply arrives but the
+      // buyer doesn't move buckets. Auto-replies are excluded.
+      if (!autoReply && !bucketMoved) setHasNewReply.run(1, buyer.id);
+
+      // Escalate nda_status if the classification warrants it
+      const newStatus = higherStatus(status, buyer.nda_status);
+      if (newStatus !== buyer.nda_status && STATUS_RANK[newStatus] > STATUS_RANK['replied']) {
+        updateNdaStatus.run(newStatus, buyer.id);
+        buyer.nda_status = newStatus;
+        updatedBuyerIds.add(buyer.id);
+      } else if (!buyer.last_reply_at || buyer.last_reply_at < email.receivedAt) {
+        if (!buyer.last_reply_at) updatedBuyerIds.add(buyer.id);
+        buyer.last_reply_at = email.receivedAt;
+      }
+    });
+
+    tx();
+  }
+
+  return { process, insertActivity, updateSyncStamp };
+}
+
+// TEST-ONLY mock sync. Runs the same per-email pipeline as the real sync
+// (makeEmailProcessor) but reads pre-seeded replies from mock_inbound_emails
+// instead of hitting Zoho. Activated only when the deal has rows in that
+// table, so production deals never reach this path.
+async function runMockSync(
   db: ReturnType<typeof getDb>,
   deal: { id: number; name: string },
   ctx: SyncCtx,
-): { synced: number; updated: number } {
+): Promise<{ synced: number; updated: number }> {
   const dealId = deal.id;
   const buyers = db.prepare(
     'SELECT * FROM buyers WHERE deal_id = ? ORDER BY id ASC',
@@ -143,23 +287,12 @@ function runMockSync(
   ctx.emit({ type: 'start', total: buyers.length });
 
   const batchId = `mock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const insertActivity = db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)');
-  const seenCheck   = db.prepare('SELECT id, has_attachment, classified_status FROM email_events WHERE zoho_message_id = ?');
-  const insertEvent = db.prepare(`
-    INSERT OR IGNORE INTO email_events
-      (zoho_message_id, deal_id, buyer_id, direction, classified_status, subject, received_at, has_attachment, from_email, body)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
-  const updateReplyStamp = db.prepare("UPDATE buyers SET last_reply_at = ? WHERE id = ? AND (last_reply_at = '' OR last_reply_at < ?)");
-  const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
-  const setHasNewReply = db.prepare('UPDATE buyers SET has_new_reply = ? WHERE id = ?');
-  const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");
+  const updatedBuyerIds = new Set<number>();
+  const proc = makeEmailProcessor(db, dealId, batchId, updatedBuyerIds);
   const getMocks = db.prepare(
     'SELECT message_id, subject, body, from_email, has_attachment, received_at FROM mock_inbound_emails WHERE buyer_id = ? ORDER BY received_at ASC, id ASC',
   );
 
-  const updatedBuyerIds = new Set<number>();
   let totalSynced = 0;
   let buyersDone = 0;
 
@@ -172,64 +305,24 @@ function runMockSync(
     totalSynced += matching.length;
 
     for (const email of matching) {
-      const hasAttachment = email.has_attachment === 1;
-      const seen = seenCheck.get(email.message_id) as { id: number; has_attachment: number; classified_status: string } | undefined;
-      const receivedAt = email.received_at ?? '';
-      if (seen) continue; // already processed on a prior sync
-
-      const body = email.body ?? '';
-      const autoReply = isAutoReply(email.subject ?? '', body);
-      const rawStatus = autoReply ? 'replied' : classifyEmail(email.subject ?? '', body);
-      const status = (rawStatus === 'nda_signed' && !hasAttachment) ? 'replied' : rawStatus;
-
-      const classifiedReplyType =
-        status === 'nda_signed' ? 'signed' :
-        status === 'redlined'   ? 'redlined' :
-        status === 'declined'   ? 'declined' : null;
-
-      const syncTx = db.transaction(() => {
-        insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0, email.from_email ?? '', body);
-
-        if (buyer.pinned) return;
-
-        updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
-
-        let bucketMoved = false;
-        if (classifiedReplyType) {
-          const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
-          const newRank = REPLY_RANK[classifiedReplyType] ?? 0;
-          const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
-          if (shouldUpdate) {
-            setReplyType.run(classifiedReplyType, buyer.id);
-            setHasNewReply.run(0, buyer.id);
-            buyer.reply_type = classifiedReplyType;
-            bucketMoved = true;
-            updatedBuyerIds.add(buyer.id);
-            insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '', mock: true }));
-          }
-        }
-
-        if (!autoReply && !bucketMoved) setHasNewReply.run(1, buyer.id);
-
-        const newStatus = higherStatus(status, buyer.nda_status);
-        if (newStatus !== buyer.nda_status && STATUS_RANK[newStatus] > STATUS_RANK['replied']) {
-          updateNdaStatus.run(newStatus, buyer.id);
-          buyer.nda_status = newStatus;
-          updatedBuyerIds.add(buyer.id);
-        } else if (!buyer.last_reply_at || buyer.last_reply_at < receivedAt) {
-          if (!buyer.last_reply_at) updatedBuyerIds.add(buyer.id);
-          buyer.last_reply_at = receivedAt;
-        }
+      await proc.process(buyer, {
+        messageId: email.message_id,
+        subject: email.subject ?? '',
+        fromEmail: email.from_email ?? '',
+        hasAttachment: email.has_attachment === 1,
+        receivedAt: email.received_at ?? '',
+      }, async () => email.body ?? '', {
+        healReplyState: false,
+        activityAction: 'email_sync_classified',
+        activityDetails: { mock: true },
       });
-
-      syncTx();
     }
 
-    updateSyncStamp.run(buyer.id);
+    proc.updateSyncStamp.run(buyer.id);
     ctx.emit({ type: 'progress', phase: 'buyers', done: ++buyersDone, total: buyers.length });
   }
 
-  insertActivity.run(dealId, null, 'sync_completed', JSON.stringify({ batchId, updated: updatedBuyerIds.size, synced: totalSynced, mock: true }));
+  proc.insertActivity.run(dealId, null, 'sync_completed', JSON.stringify({ batchId, updated: updatedBuyerIds.size, synced: totalSynced, mock: true }));
   return { synced: totalSynced, updated: updatedBuyerIds.size };
 }
 
@@ -248,25 +341,13 @@ async function runZohoSync(
   ctx.emit({ type: 'start', total: buyers.length });
 
   const batchId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const insertActivity = db.prepare('INSERT INTO activity_log (deal_id, buyer_id, action, details) VALUES (?, ?, ?, ?)');
-  const seenCheck   = db.prepare('SELECT id, has_attachment, classified_status FROM email_events WHERE zoho_message_id = ?');
-  const insertEvent = db.prepare(`
-    INSERT OR IGNORE INTO email_events
-      (zoho_message_id, deal_id, buyer_id, direction, classified_status, subject, received_at, has_attachment, from_email, body)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const fixAttachment  = db.prepare('UPDATE email_events SET has_attachment = 1 WHERE zoho_message_id = ?');
-  const updateNdaStatus  = db.prepare('UPDATE buyers SET nda_status = ? WHERE id = ?');
-  const updateReplyStamp = db.prepare("UPDATE buyers SET last_reply_at = ? WHERE id = ? AND (last_reply_at = '' OR last_reply_at < ?)");
-  const setReplyType = db.prepare('UPDATE buyers SET reply_type = ? WHERE id = ?');
-  const setHasNewReply = db.prepare('UPDATE buyers SET has_new_reply = ? WHERE id = ?');
-  const updateSyncStamp  = db.prepare("UPDATE buyers SET last_email_sync = datetime('now') WHERE id = ?");
 
   // Process buyers with bounded concurrency — each buyer's Zoho fetches are
   // independent, but firing all of them at once would flood Zoho on large deals.
   // SQLite ops are synchronous (better-sqlite3) so they serialize on the JS thread
   // naturally between awaits; no transaction interleaving is possible.
   const updatedBuyerIds = new Set<number>();
+  const proc = makeEmailProcessor(db, dealId, batchId, updatedBuyerIds);
   let buyersDone = 0;
   let buyersSkipped = 0;
 
@@ -297,110 +378,19 @@ async function runZohoSync(
 
     for (const email of matching) {
       if (!email.message_id) continue;
-
-      const hasAttachment =
-        (Array.isArray(email.attachments) && email.attachments.length > 0) ||
-        (Array.isArray(email.attachment) && email.attachment.length > 0) ||
-        email.has_attachment === true || email.has_attachment === 1 ||
-        (typeof email.attachment_count === 'number' && email.attachment_count > 0);
-
-      const seen = seenCheck.get(email.message_id) as { id: number; has_attachment: number; classified_status: string } | undefined;
-      const receivedAt = email.time ?? '';
-
-      if (seen) {
-        if (seen.has_attachment === 0 && hasAttachment) {
-          fixAttachment.run(email.message_id);
-        }
-        if (!buyer.pinned) {
-          // Restore last_reply_at if it was cleared by a manual move that got unpinned.
-          updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
-          // Heal reply_type if a previously-synced event outranks the current buyer value.
-          const seenReplyType =
-            seen.classified_status === 'nda_signed' ? 'signed' :
-            seen.classified_status === 'redlined'   ? 'redlined' :
-            seen.classified_status === 'declined'   ? 'declined' : null;
-          if (seenReplyType) {
-            const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
-            const seenRank = REPLY_RANK[seenReplyType] ?? 0;
-            const shouldHeal = seenRank > currentRank || (seenRank === currentRank && seenReplyType !== buyer.reply_type && seenRank > 0);
-            if (shouldHeal) {
-              setReplyType.run(seenReplyType, buyer.id);
-              buyer.reply_type = seenReplyType;
-            }
-          }
-        }
-        continue;
-      }
-
-      // New email — fetch full body so the classifier can use actual content
-      const body = await fetchEmailBody(buyer.zoho_record_id, buyer.zoho_module || 'Contacts', email.message_id, accessToken);
-
-      // Auto-replies (OOO, after-hours) go straight to safebox — skip the classifier
-      // so they can never be miscategorised as declined/signed/redlined.
-      const autoReply = isAutoReply(email.subject ?? '', body);
-      const rawStatus = autoReply ? 'replied' : classifyEmail(email.subject ?? '', body);
-
-      // nda_signed keywords without an attachment → route to safebox for manual review
-      const status = (rawStatus === 'nda_signed' && !hasAttachment) ? 'replied' : rawStatus;
-
-      // Only promote reply_type when the classifier is confident (hit MIN_SCORE).
-      // Sub-threshold emails (replied / no_response) stay in the safebox for manual review.
-      const classifiedReplyType =
-        status === 'nda_signed' ? 'signed' :
-        status === 'redlined'   ? 'redlined' :
-        status === 'declined'   ? 'declined' :
-        null;
-
-      const syncTx = db.transaction(() => {
-        // Always log the email event regardless of pin state.
-        insertEvent.run(email.message_id, dealId, buyer.id, 'in', status, email.subject, receivedAt, hasAttachment ? 1 : 0, email.from?.email ?? '', body);
-
-        // Pinned buyers are manually classified — skip all field updates so
-        // sync can never overwrite a manual placement.
-        if (buyer.pinned) return;
-
-        // Stamp last_reply_at with the most recent matching reply
-        updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
-
-        // Update reply_type — never downgrade to declined, but signed↔redlined is bidirectional
-        let bucketMoved = false;
-        if (classifiedReplyType) {
-          const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
-          const newRank = REPLY_RANK[classifiedReplyType] ?? 0;
-          const shouldUpdate = newRank > currentRank || (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
-          if (shouldUpdate) {
-            setReplyType.run(classifiedReplyType, buyer.id);
-            setHasNewReply.run(0, buyer.id);
-            buyer.reply_type = classifiedReplyType;
-            bucketMoved = true;
-            // A bucket move IS an update — without this, a buyer whose second email
-            // moves them (last_reply_at already set, nda_status not escalated) was
-            // invisible in the "N buyers updated" toast.
-            updatedBuyerIds.add(buyer.id);
-            insertActivity.run(dealId, buyer.id, 'email_sync_classified', JSON.stringify({ batchId, classifiedAs: classifiedReplyType, subject: email.subject ?? '' }));
-          }
-        }
-
-        // Show a "Reply" tag on the card only when a reply arrives but the
-        // buyer doesn't move buckets. Auto-replies are excluded.
-        if (!autoReply && !bucketMoved) setHasNewReply.run(1, buyer.id);
-
-        // Escalate nda_status if the classification warrants it
-        const newStatus = higherStatus(status, buyer.nda_status);
-        if (newStatus !== buyer.nda_status && STATUS_RANK[newStatus] > STATUS_RANK['replied']) {
-          updateNdaStatus.run(newStatus, buyer.id);
-          buyer.nda_status = newStatus;
-          updatedBuyerIds.add(buyer.id);
-        } else if (!buyer.last_reply_at || buyer.last_reply_at < receivedAt) {
-          if (!buyer.last_reply_at) updatedBuyerIds.add(buyer.id);
-          buyer.last_reply_at = receivedAt;
-        }
+      await proc.process(buyer, {
+        messageId: email.message_id,
+        subject: email.subject ?? '',
+        fromEmail: email.from?.email ?? '',
+        hasAttachment: zohoHasAttachment(email),
+        receivedAt: email.time ?? '',
+      }, () => fetchEmailBody(buyer.zoho_record_id, buyer.zoho_module || 'Contacts', email.message_id, accessToken), {
+        healReplyState: true,
+        activityAction: 'email_sync_classified',
       });
-
-      syncTx();
     }
 
-    updateSyncStamp.run(buyer.id);
+    proc.updateSyncStamp.run(buyer.id);
     ctx.emit({ type: 'progress', phase: 'buyers', done: ++buyersDone, total: buyers.length });
     return { synced };
   });
@@ -471,83 +461,20 @@ async function runZohoSync(
 
         for (const email of matching) {
           if (!email.message_id) continue;
-
-          const hasAttachment =
-            (Array.isArray(email.attachments) && email.attachments.length > 0) ||
-            (Array.isArray(email.attachment)  && email.attachment.length  > 0) ||
-            email.has_attachment === true || email.has_attachment === 1 ||
-            (typeof email.attachment_count === 'number' && email.attachment_count > 0);
-
-          const seen = seenCheck.get(email.message_id) as { id: number; has_attachment: number; classified_status: string } | undefined;
-          const receivedAt = email.time ?? '';
-
-          if (seen) {
-            if (seen.has_attachment === 0 && hasAttachment) fixAttachment.run(email.message_id);
-            continue;
-          }
-
-          const body = await fetchEmailBody(contact.id, 'Contacts', email.message_id, accessToken);
-          const autoReply = isAutoReply(email.subject ?? '', body);
-          const rawStatus = autoReply ? 'replied' : classifyEmail(email.subject ?? '', body);
-          const status = (rawStatus === 'nda_signed' && !hasAttachment) ? 'replied' : rawStatus;
-
-          const classifiedReplyType =
-            status === 'nda_signed' ? 'signed'   :
-            status === 'redlined'   ? 'redlined' :
-            status === 'declined'   ? 'declined' :
-            null;
-
-          const expandTx = db.transaction(() => {
-            insertEvent.run(
-              email.message_id, dealId, buyer.id, 'in', status,
-              email.subject, receivedAt, hasAttachment ? 1 : 0,
-              email.from?.email ?? contact.email, body,
-            );
-
-            if (buyer.pinned) return;
-
-            updateReplyStamp.run(receivedAt, buyer.id, receivedAt);
-
-            if (classifiedReplyType) {
-              const currentRank = REPLY_RANK[buyer.reply_type] ?? 0;
-              const newRank     = REPLY_RANK[classifiedReplyType] ?? 0;
-              const shouldUpdate =
-                newRank > currentRank ||
-                (newRank === 2 && currentRank === 2 && classifiedReplyType !== buyer.reply_type);
-              if (shouldUpdate) {
-                setReplyType.run(classifiedReplyType, buyer.id);
-                setHasNewReply.run(0, buyer.id);
-                buyer.reply_type = classifiedReplyType;
-                insertActivity.run(
-                  dealId, buyer.id,
-                  'email_sync_domain_expansion',
-                  JSON.stringify({
-                    batchId,
-                    classifiedAs: classifiedReplyType,
-                    subject: email.subject ?? '',
-                    fromEmail: email.from?.email ?? contact.email,
-                    attributedTo: buyer.email,
-                    domain,
-                  }),
-                );
-                updatedBuyerIds.add(buyer.id);
-              }
-            } else if (!autoReply && buyer.reply_type) {
-              setHasNewReply.run(1, buyer.id);
-            }
-
-            const newNdaStatus = higherStatus(status, buyer.nda_status);
-            if (newNdaStatus !== buyer.nda_status && STATUS_RANK[newNdaStatus] > STATUS_RANK['replied']) {
-              updateNdaStatus.run(newNdaStatus, buyer.id);
-              buyer.nda_status = newNdaStatus;
-              updatedBuyerIds.add(buyer.id);
-            } else if (!buyer.last_reply_at || buyer.last_reply_at < receivedAt) {
-              if (!buyer.last_reply_at) updatedBuyerIds.add(buyer.id);
-              buyer.last_reply_at = receivedAt;
-            }
+          const fromEmail = email.from?.email ?? contact.email;
+          // healReplyState off: the seen event lives on the colleague's record,
+          // so it shouldn't restore reply state cleared on the primary buyer.
+          await proc.process(buyer, {
+            messageId: email.message_id,
+            subject: email.subject ?? '',
+            fromEmail,
+            hasAttachment: zohoHasAttachment(email),
+            receivedAt: email.time ?? '',
+          }, () => fetchEmailBody(contact.id, 'Contacts', email.message_id, accessToken), {
+            healReplyState: false,
+            activityAction: 'email_sync_domain_expansion',
+            activityDetails: { fromEmail, attributedTo: buyer.email, domain },
           });
-
-          expandTx();
         }
       }
 
@@ -565,7 +492,7 @@ async function runZohoSync(
   const totalSynced  = buyerResults.reduce((s, r) => s + r.synced, 0) + expandedSynced;
   const totalUpdated = updatedBuyerIds.size;
 
-  insertActivity.run(dealId, null, 'sync_completed', JSON.stringify({ batchId, updated: totalUpdated, synced: totalSynced, expandedSynced }));
+  proc.insertActivity.run(dealId, null, 'sync_completed', JSON.stringify({ batchId, updated: totalUpdated, synced: totalSynced, expandedSynced }));
 
   return { synced: totalSynced, updated: totalUpdated };
 }
@@ -605,7 +532,7 @@ export async function GET(req: NextRequest) {
         // (same classifier + update logic, no Zoho calls).
         const mockCount = db.prepare('SELECT COUNT(*) AS c FROM mock_inbound_emails WHERE deal_id = ?').get(dealId) as { c: number };
         if (mockCount.c > 0) {
-          const summary = runMockSync(db, deal, ctx);
+          const summary = await runMockSync(db, deal, ctx);
           emit({ type: 'done', ...summary, dealId });
         } else {
           const buyers = db.prepare(

@@ -1,20 +1,22 @@
 import type { Templates } from './lib/defaultSettings';
+import type { TeaserStatus, NdaStatus, CimStatus, ReplyType } from './lib/buyerStatus';
 
 export type Buyer = {
   id?: number;
   name: string;
   email: string;
   company: string;
-  // Must stay in sync with VALID_TEASER_STATUS in app/api/buyers/[id]/route.ts
-  teaserStatus: 'pending' | 'sent' | 'resent';
-  ndaStatus: 'none' | 'sent' | 'signed' | 'declined';
-  cimStatus: 'none' | 'sent';
+  // Status unions derive from app/lib/buyerStatus.ts — the same constants the
+  // API route validates against, so client and server can't drift again.
+  teaserStatus: TeaserStatus;
+  ndaStatus: NdaStatus;
+  cimStatus: CimStatus;
   zohoRecordId?: string;
   zohoModule?: string;
   lastReplyAt?: string;
   lastReplySubject?: string;
   lastReplyHasAttachment?: boolean;
-  replyType?: 'signed' | 'redlined' | 'declined' | '';
+  replyType?: ReplyType;
   pinned?: boolean;
   hasNewReply?: boolean;
   transcriptCount?: number;

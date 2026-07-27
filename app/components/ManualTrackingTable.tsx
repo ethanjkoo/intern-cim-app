@@ -21,13 +21,14 @@ type Props = {
   setTrackingSearch: (s: string) => void;
   updateBuyerField: (buyerId: number, field: string, value: string) => void;
   updateBuyerFields: (buyerId: number, fields: Partial<Pick<Buyer, 'teaserStatus' | 'ndaStatus' | 'cimStatus'>>) => void;
+  onDeleteBuyer: (buyerId: number) => Promise<boolean>;
   onBack: () => void;
   onNext: () => void;
 };
 
 export default function ManualTrackingTable({
   buyers, setBuyers, trackingSearch, setTrackingSearch,
-  updateBuyerField, updateBuyerFields, onBack, onNext,
+  updateBuyerField, updateBuyerFields, onDeleteBuyer, onBack, onNext,
 }: Props) {
   const q = trackingSearch.toLowerCase();
   const filteredBuyers = trackingSearch
@@ -94,7 +95,7 @@ export default function ManualTrackingTable({
               )}
               {filteredBuyers.map((b, i) => {
                 const outreachSent = b.teaserStatus === 'sent';
-                const ndaSigned = b.ndaStatus === 'signed';
+                const ndaSigned = b.ndaStatus === 'nda_signed';
                 const ndaDeclined = b.ndaStatus === 'declined';
                 return (
                   <tr key={b.id ?? i} style={{ borderBottom: i < filteredBuyers.length - 1 ? `1px solid ${COLORS.border}` : 'none', background: COLORS.white }}>
@@ -110,7 +111,7 @@ export default function ManualTrackingTable({
                     </td>
                     <td style={{ padding: '8px 12px', textAlign: 'center' }}>
                       <Chk active={ndaSigned} color="#059669" disabled={!b.id}
-                        onClick={() => b.id && updateBuyerField(b.id, 'ndaStatus', ndaSigned ? 'sent' : 'signed')} />
+                        onClick={() => b.id && updateBuyerField(b.id, 'ndaStatus', ndaSigned ? 'sent' : 'nda_signed')} />
                     </td>
                     <td style={{ padding: '8px 12px', textAlign: 'center' }}>
                       <Chk active={ndaDeclined} color="#dc2626" disabled={!b.id}
@@ -124,7 +125,7 @@ export default function ManualTrackingTable({
                       <button onClick={async () => {
                         if (b.id) {
                           if (!confirm(`Remove ${b.name} from this deal? Their history will also be deleted.`)) return;
-                          await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
+                          if (!(await onDeleteBuyer(b.id))) return;
                           setBuyers(prev => prev.filter(x => x.id !== b.id));
                         } else {
                           setBuyers(prev => prev.filter(x => x !== b));

@@ -602,16 +602,13 @@ function TranscriptsModal({ buyer, onClose, onCountChange }: { buyer: Buyer; onC
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [openId, setOpenId] = useState<number | null>(null);
-
-  const reportCount = (rows: TranscriptRow[]) => {
-    if (buyer?.id != null && onCountChange) onCountChange(buyer.id, rows.length);
-  };
+  const [loaded, setLoaded] = useState(false);
 
   const load = () => {
     if (!buyer?.id) return;
     fetch(`/api/buyers/${buyer.id}/transcripts`)
       .then(r => r.json())
-      .then(d => { const rows: TranscriptRow[] = d.transcripts ?? []; setTranscripts(rows); reportCount(rows); })
+      .then(d => { setTranscripts(d.transcripts ?? []); setLoaded(true); })
       .catch(() => setError('Failed to load transcripts'))
       .finally(() => setLoading(false));
   };
@@ -620,6 +617,17 @@ function TranscriptsModal({ buyer, onClose, onCountChange }: { buyer: Buyer; onC
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buyer?.id]);
+
+  // Sync the parent's transcript-count badge from an effect. It used to be
+  // called inside setTranscripts updater functions, but React runs updaters
+  // during render — setState on Home from there is illegal. Gated on `loaded`
+  // so a failed fetch can't zero the badge.
+  useEffect(() => {
+    if (loaded && buyer?.id != null && onCountChange) onCountChange(buyer.id, transcripts.length);
+    // onCountChange is an inline arrow recreated by the parent every render —
+    // depending on it would re-fire this effect in a loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, transcripts, buyer?.id]);
 
   const handleFile = async (file: File) => {
     if (!buyer?.id) return;
@@ -636,7 +644,7 @@ function TranscriptsModal({ buyer, onClose, onCountChange }: { buyer: Buyer; onC
       });
       if (!res.ok) { const d = await res.json().catch(() => ({})); setError(d.error || 'Failed to save transcript'); return; }
       const { transcript } = await res.json();
-      setTranscripts(prev => { const next = [transcript as TranscriptRow, ...prev]; reportCount(next); return next; });
+      setTranscripts(prev => [transcript as TranscriptRow, ...prev]);
       setOpenId((transcript as TranscriptRow).id);
     } catch {
       setError('Could not read that file.');
@@ -649,7 +657,7 @@ function TranscriptsModal({ buyer, onClose, onCountChange }: { buyer: Buyer; onC
     if (!confirm('Delete this transcript? This cannot be undone.')) return;
     const res = await fetch(`/api/transcripts/${id}`, { method: 'DELETE' });
     if (!res.ok) { setError('Failed to delete transcript'); return; }
-    setTranscripts(prev => { const next = prev.filter(t => t.id !== id); reportCount(next); return next; });
+    setTranscripts(prev => prev.filter(t => t.id !== id));
     if (openId === id) setOpenId(null);
   };
 

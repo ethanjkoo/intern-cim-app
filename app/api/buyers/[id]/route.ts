@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import type Database from 'better-sqlite3';
 import { withAuth } from '../../../lib/auth';
 import { logActivity } from '../../../lib/activityLogger';
+import { TEASER_STATUSES, NDA_STATUSES, CIM_STATUSES, REPLY_TYPES } from '../../../lib/buyerStatus';
 
 type RouteCtx = { params: Promise<{ id: string }> };
 
-const VALID_TEASER_STATUS = new Set(['pending', 'sent', 'resent']);
-const VALID_NDA_STATUS    = new Set(['none', 'sent', 'replied', 'redlined', 'nda_signed', 'declined']);
-const VALID_CIM_STATUS    = new Set(['none', 'sent']);
-const VALID_REPLY_TYPE    = new Set(['', 'signed', 'redlined', 'declined']);
+const VALID_TEASER_STATUS = new Set<string>(TEASER_STATUSES);
+const VALID_NDA_STATUS    = new Set<string>(NDA_STATUSES);
+const VALID_CIM_STATUS    = new Set<string>(CIM_STATUSES);
+const VALID_REPLY_TYPE    = new Set<string>(REPLY_TYPES);
 
 export const PUT = withAuth(async (req: NextRequest, db: Database.Database, { params }: RouteCtx) => {
   const { id } = await params;

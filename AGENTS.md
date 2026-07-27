@@ -10,7 +10,7 @@ keyword-scoring classifier.
 
 - Next.js 15.3.1 (App Router, stock npm build), React 19, TypeScript strict
 - better-sqlite3 (synchronous) — DB file at `data/ardent.db` (gitignored, WAL mode)
-- Zoho CRM v8 API (send mail, contact emails, file upload) + Zoho Campaigns v1.1
+- Zoho CRM v8 API (send mail, contact emails, file upload)
 - Styling: inline style objects using `COLORS` from `app/lib/colors.ts`; shared button
   classes (`.btn-primary` etc.) in `app/globals.css`. Tailwind is imported but the
   codebase does not use utility classes.
@@ -39,8 +39,8 @@ seeded on first boot only when the users table is empty).
   `deal.mode`: `automatic` (app sends emails), `hybrid` (user sends, app syncs replies),
   `manual` (checkbox tracking table only).
 - `app/api/*` — JSON route handlers, most wrapped in `withAuth` (app/lib/auth.ts).
-- `app/zoho`, `app/zoho/contacts`, `app/zoho/campaigns[/listKey]` — **route handlers,
-  not pages** (fetch endpoints that proxy Zoho). `POST /zoho` sends mail.
+- `app/zoho`, `app/zoho/contacts` — **route handlers, not pages** (fetch endpoints
+  that proxy Zoho). `POST /zoho` sends mail.
 - `app/api/emails/sync/route.ts` — the sync engine. Streams NDJSON progress events,
   holds a per-deal in-process lock (`activeSyncs` Set), 90s wall-clock budget, bounded
   concurrency via `mapPool` (app/lib/syncHelpers.ts). If a deal has rows in

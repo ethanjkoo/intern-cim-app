@@ -39,10 +39,10 @@ export default function DealSummaryStep({
         {[
           { label: 'Total Buyers',   value: buyers.length,                                       bg: '#f8fafc', color: COLORS.navy },
           { label: 'CIM Delivered',  value: buyers.filter(b => b.cimStatus === 'sent').length,   bg: '#ede9fe', color: '#5b21b6' },
-          { label: 'NDA Signed',     value: buyers.filter(b => b.replyType === 'signed' || b.ndaStatus === 'signed').length, bg: '#d1fae5', color: '#065f46' },
+          { label: 'NDA Signed',     value: buyers.filter(b => b.replyType === 'signed' || b.ndaStatus === 'nda_signed').length, bg: '#d1fae5', color: '#065f46' },
           { label: 'Redlined',       value: redlinedBuyers.length,                               bg: '#dbeafe', color: '#1e40af' },
           { label: 'Declined',       value: buyers.filter(b => b.replyType === 'declined' || b.ndaStatus === 'declined').length, bg: '#fef2f2', color: '#991b1b' },
-          { label: 'Awaiting Reply', value: noReplyBuyers.filter(({ b }) => b.ndaStatus !== 'signed' && b.ndaStatus !== 'declined').length, bg: '#fef3c7', color: '#92400e' },
+          { label: 'Awaiting Reply', value: noReplyBuyers.filter(({ b }) => b.ndaStatus !== 'nda_signed' && b.ndaStatus !== 'declined').length, bg: '#fef3c7', color: '#92400e' },
           { label: 'Safebox',      value: safeboxBuyers.length,                                bg: '#fff7ed', color: '#c2410c' },
         ].map(s => (
           <div key={s.label} style={{ background: s.bg, borderRadius: 10, padding: '12px', textAlign: 'center' }}>
@@ -58,7 +58,7 @@ export default function DealSummaryStep({
         {buyers.map((b, i) => {
           const { dotColor, label, labelColor, labelBg } =
             b.cimStatus === 'sent'                ? { dotColor: '#7c3aed', label: 'CIM Delivered',   labelColor: '#5b21b6', labelBg: '#ede9fe' } :
-            (b.replyType === 'signed' || b.ndaStatus === 'signed')     ? { dotColor: '#16a34a', label: 'NDA Signed', labelColor: '#065f46', labelBg: '#d1fae5' } :
+            (b.replyType === 'signed' || b.ndaStatus === 'nda_signed') ? { dotColor: '#16a34a', label: 'NDA Signed', labelColor: '#065f46', labelBg: '#d1fae5' } :
             b.replyType === 'redlined'            ? { dotColor: '#2563eb', label: 'Redlined',          labelColor: '#1e40af', labelBg: '#dbeafe' } :
             (b.replyType === 'declined' || b.ndaStatus === 'declined') ? { dotColor: '#dc2626', label: 'Declined', labelColor: '#991b1b', labelBg: '#fef2f2' } :
             (b.lastReplyAt && !b.replyType)       ? { dotColor: '#ea580c', label: 'Safebox',            labelColor: '#c2410c', labelBg: '#fff7ed' } :

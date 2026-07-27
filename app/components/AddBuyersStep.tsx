@@ -20,13 +20,8 @@ type Props = {
   crmAppending: boolean;
   crmDebounceRef: React.MutableRefObject<ReturnType<typeof setTimeout> | null>;
   crmListRef: React.RefObject<HTMLDivElement | null>;
-  buyerSource: 'crm' | 'campaign' | 'import';
-  setBuyerSource: React.Dispatch<React.SetStateAction<'crm' | 'campaign' | 'import'>>;
-  campaignLists: { listKey: string; name: string; subscriberCount: number }[];
-  campaignListsLoading: boolean;
-  selectedCampaignKey: string;
-  setSelectedCampaignKey: React.Dispatch<React.SetStateAction<string>>;
-  campaignContactsLoading: boolean;
+  buyerSource: 'crm' | 'import';
+  setBuyerSource: React.Dispatch<React.SetStateAction<'crm' | 'import'>>;
   importFile: File | null;
   setImportFile: React.Dispatch<React.SetStateAction<File | null>>;
   importPreviewRows: { name: string; email: string; company: string }[];
@@ -34,12 +29,11 @@ type Props = {
   importError: string | null;
   setImportError: React.Dispatch<React.SetStateAction<string | null>>;
   loadCrmContacts: (pageNum: number, searchStr: string, append: boolean) => Promise<void>;
-  loadCampaignLists: () => Promise<void>;
-  loadCampaignContacts: (listKey: string) => Promise<void>;
   parseImportFile: (file: File) => Promise<void>;
   confirmImport: () => void;
   onBack: () => void;
   onNext: () => void | Promise<void>;
+  onDeleteBuyer: (buyerId: number) => Promise<boolean>;
 };
 
 export default function AddBuyersStep({
@@ -47,13 +41,12 @@ export default function AddBuyersStep({
   crmContacts, setCrmContacts, crmSearch, setCrmSearch, crmPage,
   crmHasMore, setCrmHasMore, crmLoading, crmSelected, setCrmSelected,
   crmAppending, crmDebounceRef, crmListRef,
-  buyerSource, setBuyerSource, campaignLists, campaignListsLoading,
-  selectedCampaignKey, setSelectedCampaignKey, campaignContactsLoading,
+  buyerSource, setBuyerSource,
   importFile, setImportFile, importPreviewRows, setImportPreviewRows,
   importError, setImportError,
-  loadCrmContacts, loadCampaignLists, loadCampaignContacts,
+  loadCrmContacts,
   parseImportFile, confirmImport,
-  onBack, onNext,
+  onBack, onNext, onDeleteBuyer,
 }: Props) {
   const addSelected = () => {
     const buyerEmails = new Set(buyers.map(b => b.email));
@@ -79,59 +72,38 @@ export default function AddBuyersStep({
     });
   };
 
-  const switchSource = (src: 'crm' | 'campaign' | 'import') => {
+  const switchSource = (src: 'crm' | 'import') => {
     setBuyerSource(src);
     setCrmContacts([]);
     setCrmSelected(new Map());
     setCrmHasMore(false);
-    setSelectedCampaignKey('');
     if (src === 'crm') {
       setCrmSearch('');
       loadCrmContacts(1, '', false);
-    } else if (src === 'campaign') {
-      if (campaignLists.length === 0) loadCampaignLists();
     }
   };
 
-  const sources: ('crm' | 'campaign' | 'import')[] = ['crm', 'campaign', ...(dealMode === 'manual' ? ['import' as const] : [])];
+  // File import is manual-mode only, so other modes have a single source and
+  // don't need the switcher row at all.
+  const sources: ('crm' | 'import')[] = ['crm', ...(dealMode === 'manual' ? ['import' as const] : [])];
 
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: '1rem' }}>
         <div>
           <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.navy }}>Add Buyers</div>
-          <div style={{ fontSize: 12, color: COLORS.muted }}>{dealMode === 'manual' ? 'Import from Zoho CRM, a Campaigns list, or upload a file' : 'Import or use a Campaigns list'}</div>
+          <div style={{ fontSize: 12, color: COLORS.muted }}>{dealMode === 'manual' ? 'Import from Zoho CRM or upload a file' : 'Import from Zoho CRM'}</div>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 6, marginBottom: '0.75rem', flexWrap: 'wrap' }}>
-        {sources.map(src => (
-          <button key={src} onClick={() => switchSource(src)}
-            style={{ fontSize: 12, padding: '6px 14px', borderRadius: 8, border: `1px solid ${buyerSource === src ? COLORS.navy : COLORS.border}`, background: buyerSource === src ? COLORS.navy : COLORS.white, color: buyerSource === src ? '#fff' : COLORS.text, cursor: 'pointer', fontWeight: buyerSource === src ? 600 : 400 }}>
-            {src === 'crm' ? 'From CRM' : src === 'campaign' ? 'From Campaign List' : 'Import File'}
-          </button>
-        ))}
-      </div>
-
-      {buyerSource === 'campaign' && (
-        <div style={{ marginBottom: '0.75rem' }}>
-          {campaignListsLoading && <div style={{ fontSize: 12, color: COLORS.muted, padding: '8px 0' }}>Loading campaign lists…</div>}
-          {!campaignListsLoading && campaignLists.length === 0 && (
-            <div style={{ fontSize: 12, color: COLORS.muted, padding: '8px 12px', background: '#fef3c7', borderRadius: 8, border: '1px solid #fcd34d' }}>
-              No campaign lists found. Ensure <code>ZohoCampaigns.mailinglists.READ</code> scope is granted and reload.
-              <button onClick={loadCampaignLists} style={{ marginLeft: 8, fontSize: 11, padding: '3px 8px', borderRadius: 6, border: `1px solid ${COLORS.border}`, background: '#fff', cursor: 'pointer' }}>Retry</button>
-            </div>
-          )}
-          {!campaignListsLoading && campaignLists.length > 0 && (
-            <select value={selectedCampaignKey} onChange={e => e.target.value && loadCampaignContacts(e.target.value)}
-              style={{ width: '100%', fontSize: 13, padding: '9px 12px', borderRadius: 8, border: `1px solid ${COLORS.border}`, outline: 'none', color: COLORS.text, background: '#fafafa', boxSizing: 'border-box' as const }}>
-              <option value="">— Select a mailing list —</option>
-              {campaignLists.map(l => (
-                <option key={l.listKey} value={l.listKey}>{l.name} ({l.subscriberCount} subscribers)</option>
-              ))}
-            </select>
-          )}
-          {campaignContactsLoading && <div style={{ fontSize: 12, color: COLORS.muted, padding: '8px 0' }}>Loading subscribers…</div>}
+      {sources.length > 1 && (
+        <div style={{ display: 'flex', gap: 6, marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+          {sources.map(src => (
+            <button key={src} onClick={() => switchSource(src)}
+              style={{ fontSize: 12, padding: '6px 14px', borderRadius: 8, border: `1px solid ${buyerSource === src ? COLORS.navy : COLORS.border}`, background: buyerSource === src ? COLORS.navy : COLORS.white, color: buyerSource === src ? '#fff' : COLORS.text, cursor: 'pointer', fontWeight: buyerSource === src ? 600 : 400 }}>
+              {src === 'crm' ? 'From CRM' : 'Import File'}
+            </button>
+          ))}
         </div>
       )}
 
@@ -249,7 +221,7 @@ export default function AddBuyersStep({
                 if (b.id) {
                   // Persisted buyer — deleting cascades their reply history too.
                   if (!confirm(`Remove ${b.name} from this deal? Their reply history will also be deleted.`)) return;
-                  await fetch(`/api/buyers/${b.id}`, { method: 'DELETE' });
+                  if (!(await onDeleteBuyer(b.id))) return;
                   setBuyers(prev => prev.filter(x => x.id !== b.id));
                 } else {
                   // Unsaved buyer — functional update so rapid deletes can't act on a stale list.

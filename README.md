@@ -1,147 +1,139 @@
 # Ardent CIM App
 
-A full-stack deal-pipeline tool for M&A advisory. It manages the end-to-end
-sell-side workflow — attaching prospective buyers from a CRM, emailing them
-teaser / NDA / CIM documents, and tracking their replies on a kanban board where
-inbound emails are **auto-classified** by a custom keyword-scoring engine.
+A full-stack web application that runs the deal pipeline for a mergers &
+acquisitions (M&A) advisory firm. It manages the entire process of marketing a
+company for sale — building a list of prospective buyers, emailing them legal and
+marketing documents, and tracking each buyer's progress on a live kanban board
+where incoming email replies are **automatically classified** by a custom-built
+text-scoring engine.
 
-Built and deployed as an internal tool for **Ardent Advisory Group**.
+Built as a production internal tool for a working M&A advisory firm.
 
-> **Stack:** Next.js 15 (App Router) · React 19 · TypeScript (strict) · SQLite (better-sqlite3) · Zoho CRM v8 API
-
----
-
-## What it does
-
-In M&A advisory, a banker markets a company for sale to a curated list of buyers.
-Each buyer moves through a sequence of gated stages — receive a blind *teaser*,
-sign an *NDA*, then receive the confidential information memorandum (*CIM*). This
-app runs that pipeline:
-
-- **Deal wizard** — a multi-step flow (Upload Docs → Add Buyers → Send Teaser →
-  Tracking → Summary) that adapts to three operating modes: `automatic` (the app
-  sends email), `hybrid` (user sends, app syncs replies), and `manual` (checkbox
-  tracking only).
-- **CRM-backed buyer lists** — buyers are pulled from Zoho CRM with their contact
-  emails; documents are base64-uploaded to Zoho's file store and sent via the
-  Send Mail API, with a daily send-quota guard.
-- **Reply classification** — inbound email replies are matched to the right deal
-  by subject threading and scored into `signed` / `redlined` / `declined` /
-  unclassified buckets by a hand-tuned classifier (no external ML dependency).
-- **Kanban tracking board** — buyers are derived into pipeline columns in real
-  time, with manual pin/override that the sync engine is guaranteed never to clobber.
+> **Built with:** Next.js 15 (App Router) · React 19 · TypeScript (strict) · SQLite · Zoho CRM API
 
 ---
 
-## Engineering highlights
+## Background: the problem it solves
 
-These are the parts I'd point a reviewer at.
+When an M&A advisor sells a company, they market it confidentially to a curated
+list of potential buyers. Each buyer moves through a fixed, gated sequence:
 
-### 1. Keyword-scoring email classifier
-`app/lib/emailClassifier.ts` — a dependency-free classifier that reads a raw email
-reply and decides whether the buyer **signed**, sent **redlines**, or **declined**.
-It uses weighted regex rules per category with a minimum-confidence threshold, and
-runs two passes: the fresh reply text first, then the full quoted thread only to
-promote a signed-NDA signal. Matching a reply to a deal relies purely on email
-subject threading (whole-word deal-name match), so the app never has to mutate
-outbound subject lines. Backed by a **61-case regression suite** (`npm run test:classifier`).
+1. **Teaser** — a short, anonymized summary of the company, sent to gauge interest.
+2. **NDA** (non-disclosure agreement) — the buyer must sign before seeing details.
+   Buyers often reply with *redlines* (proposed edits) instead of just signing.
+3. **CIM** (confidential information memorandum) — the full company profile, sent
+   only once the NDA is signed.
 
-### 2. Streaming sync engine
-`app/api/emails/sync/route.ts` — pulls inbound replies from Zoho and reconciles
-buyer state. It:
-- streams **NDJSON progress events** to the client so long syncs show live progress,
-- holds a **per-deal in-process lock** to prevent overlapping runs,
-- enforces a **90-second wall-clock budget** with **bounded concurrency** (a custom
-  `mapPool`) so a slow CRM never hangs the request,
-- is **idempotent** — dedup keyed on Zoho message ID, so re-running is always safe,
-- escalates buyer status **monotonically** via a status-rank ladder and respects
-  manually-pinned rows.
+Advisors normally track all of this by hand across spreadsheets and email inboxes,
+which is slow and error-prone. This app centralizes it: it sends the right document
+at the right stage, and it reads each buyer's email reply to figure out whether they
+**signed**, **sent redlines**, or **declined** — automatically moving them to the
+correct column on a tracking board.
 
-### 3. Multi-axis domain model
-Buyer state is modeled as **separate axes** (`teaser_status`, `nda_status`,
-`reply_type`, `cim_status`, `pinned`, `has_new_reply`) rather than a single enum —
-because a real buyer can, e.g., have been sent an NDA, replied with redlines, and be
-manually pinned all at once. Kanban columns are *derived* from these axes, and the
-valid value sets are defined in one place (`app/lib/buyerStatus.ts`) from which both
-the client type and the API validation are generated.
+---
 
-### 4. Synchronous SQLite, done carefully
-`app/lib/db.ts` — uses `better-sqlite3` (synchronous, WAL mode) with a full schema
-plus **idempotent migrations** (`try { ALTER TABLE … } catch {}`), a daily
-email-quota table, and an append-only `email_events` reply ledger. Streaming DB
-routes are pinned to the Node.js runtime.
+## Key features
 
-### 5. Auth & sessions
-Session-cookie auth with bcrypt-hashed credentials, a `sessions` table with 8-hour
-absolute expiry, middleware that returns JSON `401`s for API routes and redirects
-for pages, and real DB validation in the layout. Most route handlers are wrapped in
-a `withAuth` helper that standardizes the 401 + error envelope.
+- **Guided deal workflow** — a multi-step wizard walks the user through each deal:
+  upload documents → add buyers → send the teaser → track replies → view a summary.
+  It supports three modes: *automatic* (the app sends the emails), *hybrid* (the user
+  sends emails from their own inbox and the app just tracks the replies), and *manual*
+  (a simple checkbox tracking table).
+
+- **CRM integration** — prospective buyers and their contact emails are pulled
+  directly from Zoho CRM. Documents are uploaded to Zoho's file storage and sent
+  through Zoho's email API, with a built-in daily send limit to avoid spam flags.
+
+- **Automatic reply classification** — instead of relying on an external AI service,
+  the app includes a hand-tuned classifier that scores the text of each email reply
+  and sorts it into *signed / redlined / declined* categories. Replies are matched to
+  the correct deal automatically using email subject threading.
+
+- **Live tracking board** — a kanban board shows every buyer in their current pipeline
+  stage in real time. Buyers can be manually moved, and those manual placements are
+  always preserved when new email data syncs in.
+
+---
+
+## Technical highlights
+
+The project demonstrates several pieces of non-trivial engineering:
+
+**Custom email classifier** — A dependency-free text classifier decides, from the
+raw body of an email, whether a buyer signed the NDA, replied with redlines, or
+declined. It uses weighted pattern-matching rules with a confidence threshold and a
+two-pass strategy (reading the fresh reply first, then the quoted thread). It's
+backed by a 61-case automated regression test suite so changes to the rules can be
+verified.
+
+**Streaming sync engine** — The service that fetches new email replies streams live
+progress back to the browser as it works. It runs with a strict time budget and
+capped concurrency so a slow third-party API can never hang the app, uses a per-deal
+lock to prevent overlapping runs, and is fully idempotent (safe to re-run, because
+processed emails are de-duplicated by message ID).
+
+**Carefully modeled domain** — A buyer's state is tracked across several independent
+fields rather than one status value, because in reality a buyer can be at multiple
+points at once (e.g., sent an NDA, replied with edits, and manually pinned by the
+user). The valid values are defined in a single source of truth that both the
+frontend types and the backend validation are derived from.
+
+**Reliable local database** — Uses SQLite with a synchronous driver in
+write-ahead-logging mode, an automatically-created schema, idempotent database
+migrations, and an append-only ledger of every email event.
+
+**Authentication** — Cookie-based sessions with hashed passwords, time-limited
+tokens, and middleware that protects both API routes and pages.
+
+Overall: roughly **8,000 lines of TypeScript** across **20 backend API routes** and
+**10 React components**.
 
 ---
 
 ## Tech stack
 
-| Layer | Choice |
+| Layer | Technology |
 |---|---|
 | Framework | Next.js 15.3 (App Router), React 19 |
 | Language | TypeScript (strict mode) |
-| Database | SQLite via better-sqlite3 (WAL) |
-| External API | Zoho CRM v8 (OAuth refresh-token flow, send mail, contacts, file upload) |
-| Auth | Cookie sessions + bcryptjs |
+| Database | SQLite (better-sqlite3, WAL mode) |
+| External API | Zoho CRM v8 — OAuth, email sending, contacts, file upload |
+| Auth | Cookie sessions + bcrypt password hashing |
 | Spreadsheet import | SheetJS (`xlsx`) |
-| Testing | Custom tsx harnesses (classifier regression + API smoke tests) |
-
-Roughly **8,000 lines** of TypeScript across **20 API route handlers** and **10 React
-components**.
+| Testing | Custom Node/tsx test harnesses |
 
 ---
 
-## Running locally
+## Running it locally
 
 ```bash
 npm install
-npm run dev          # dev server on http://localhost:3000
+npm run dev          # starts the app at http://localhost:3000
 ```
 
-Environment (`.env.local`):
+It expects Zoho API credentials in a `.env.local` file:
 
 ```
 ZOHO_CLIENT_ID=
 ZOHO_CLIENT_SECRET=
 ZOHO_REFRESH_TOKEN=
 ZOHO_FROM_EMAIL=
-ZOHO_FROM_NAME=       # optional
-ADMIN_PASSWORD=       # optional; default admin is seeded on first boot
+ADMIN_PASSWORD=       # optional; a default admin is created on first launch
 ```
 
-The SQLite database is created automatically at `data/ardent.db` on first run.
-
-### Scripts
+The SQLite database is created automatically on first run. Additional scripts:
 
 ```bash
 npm run build             # production build
-npm run test:classifier   # email-classifier regression suite
-npm run test:transcripts  # API smoke test against a running server
-npm run seed:deal         # seed sample deal data for local testing
+npm run test:classifier   # run the email-classifier test suite
+npm run seed:deal         # load sample data for local testing
 ```
 
 ---
 
-## Architecture notes
+## About this repository
 
-- **`app/page.tsx`** hosts both the deal dashboard and the multi-step wizard; the
-  visible steps shift by deal mode.
-- **`app/api/*`** are JSON route handlers; **`app/zoho/*`** are fetch endpoints that
-  proxy the Zoho API (not pages).
-- **`app/components/ModalOverlay.tsx`** renders every modal from a single
-  discriminated-union `Modal` type.
-- Uploaded documents are **never persisted server-side** — only their filenames are
-  stored; the files live in client memory and are streamed to Zoho per send.
-
----
-
-## Notes
-
-This is a real internal product, so this repository is a portfolio snapshot: it
-contains no credentials, customer data, or the live SQLite database (all gitignored).
-It's shared to demonstrate architecture and code quality, not as a turnkey deployment.
+This is a real internal product, so the public repository is a portfolio snapshot.
+It contains **no credentials, customer data, or live database** — those are excluded
+from version control. It is shared to demonstrate the architecture and code quality,
+not as a ready-to-deploy package.

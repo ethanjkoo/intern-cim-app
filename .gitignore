@@ -16,14 +16,28 @@
 # next.js
 /.next/
 /out/
-/data
 
 # production
 /build
+/dist
+
+# local database (SQLite + WAL sidecars)
+/data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 
 # misc
 .DS_Store
+Thumbs.db
 *.pem
+
+# editors
+.vscode/
+.idea/
+*.swp
 
 # debug
 npm-debug.log*
@@ -42,3 +56,10 @@ env.local
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local AI-assistant / editor-agent config (not part of the project)
+.claude/
+.cursor/
+.aider*
+CLAUDE.md
+AGENTS.md

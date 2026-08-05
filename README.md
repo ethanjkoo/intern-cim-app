@@ -1,5 +1,9 @@
 # Ardent CIM App
 
+**[Live demo →](https://REPLACE-ME.vercel.app)** — no sign-up, no credentials; the link
+drops you straight into a pre-populated workspace. See [Demo mode](#demo-mode) for what
+is real and what is simulated.
+
 An internal deal-pipeline tool for a mergers & acquisitions advisory firm. It tracks
 the process of marketing a company for sale: building a list of prospective buyers,
 sending them documents at the right stage, and tracking each buyer's progress on a
@@ -39,6 +43,48 @@ The app supports three modes per deal: *automatic* (the app sends the emails),
 | Styling | Inline style objects from a shared palette, plus a global stylesheet |
 | Tests | Custom `tsx` harnesses in `bin/` |
 
+## Demo mode
+
+The app normally needs a Zoho CRM account to do anything interesting. Demo mode removes
+that requirement so the whole product can be run — or hosted — with nothing configured:
+
+```bash
+npm install
+npm run demo         # http://localhost:3000, seeded, no .env needed
+```
+
+**What is real.** Everything except the CRM. The email classifier, the streaming sync
+engine, the kanban bucket derivation, the multi-axis buyer state, cookie sessions, the
+SQLite schema and every API route are the same code the real deployment runs. Clicking
+"Sync Replies" runs the genuine classifier over canned replies and moves cards according
+to what it decides.
+
+**What is simulated.** Every call that would reach Zoho:
+
+| Real app | Demo mode |
+|---|---|
+| CRM contact directory | 120 fictional contacts served through the same filter/paginate contract |
+| Sending teaser/NDA/CIM | Recorded to the email ledger and the daily quota; nothing is transmitted |
+| Inbound replies | Canned replies in `mock_inbound_emails`, read by the sync engine's existing test path |
+| Redline accept/decline | Journalled and applied locally |
+
+Sending a teaser also queues a reply for that buyer, so send → sync → watch the card move
+works end to end.
+
+**Guardrails.** The demo guards sit above `getZohoAccessToken()`, so no code path in demo
+mode can reach Zoho, and the demo deployment has no `ZOHO_*` credentials to send with
+even if one were missed. All seeded names, companies and emails are invented — there is
+no client data in this repository.
+
+**Hosted demo.** The deployment is stateless by design: SQLite lives in `/tmp`, so each
+serverless instance seeds its own copy on cold start and the demo repairs itself after
+visitors click around. Two consequences worth knowing — concurrent visitors may land on
+different instances and see slightly different state, and a "Reset demo data" button in
+the banner rebuilds the dataset on demand. Sessions survive this because the seeder
+inserts a fixed session token rather than a random one.
+
+See `.env.demo.example` for the deployment variables.
+
 ## Running it locally
 
 ```bash
@@ -63,13 +109,15 @@ unset, a hardcoded development password is used and printed to the server consol
 that first boot; set `ADMIN_PASSWORD` for any non-local use.
 
 Without Zoho credentials the app still runs — the dashboard, wizard, kanban board and
-classifier all work — but sending mail and syncing replies will fail. `npm run seed:deal`
-loads a sample deal, and `npx tsx bin/seed-mock-sync.ts` seeds a deal with canned inbound
-emails so the reply-sync flow can be exercised without Zoho.
+classifier all work — but sending mail and syncing replies will fail. Use `npm run demo`
+above to get a fully working, fully seeded instance instead. For seeding an ordinary
+development database, `npm run seed:deal` loads a sample deal and
+`npx tsx bin/seed-mock-sync.ts` seeds a deal with canned inbound emails.
 
 Other scripts:
 
 ```bash
+npm run demo              # seeded, credential-free instance
 npm run build             # production build
 npm run lint              # eslint
 npx tsc --noEmit          # typecheck
@@ -138,5 +186,9 @@ the root layout.
 
 This is a real internal tool, so what's published here is a snapshot of the source. It
 contains no credentials, customer data, or database file — those are excluded from
-version control. It's shared to show the architecture and code, not as a deployable
-package.
+version control, and the demo dataset is generated at runtime from invented fixtures in
+`app/lib/demoSeed.ts`.
+
+Running it against a live Zoho CRM needs the credentials described above. Running it as
+a self-contained demo needs nothing: `npm run demo`, or deploy it with the variables in
+`.env.demo.example`.

@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '../../lib/auth';
 import { getZohoAccessToken } from '../../lib/zoho';
+import { DEMO_MODE, DEMO_CRM_USER, DEMO_FROM_EMAIL } from '../../lib/demo';
 
 export async function POST(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
+    if (DEMO_MODE) {
+      return NextResponse.json({
+        success: true,
+        message: `Demo mode — simulated connection as ${DEMO_CRM_USER} (${DEMO_FROM_EMAIL})`,
+      });
+    }
+
     const accessToken = await getZohoAccessToken();
     const res = await fetch('https://www.zohoapis.com/crm/v2/users?type=CurrentUser', {
       headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },

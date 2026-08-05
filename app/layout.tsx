@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation';
 import { TemplatesProvider } from './context/TemplatesContext';
 import { validateSession, seedAdminUser } from './lib/auth';
 import Sidebar from './components/Sidebar';
+import DemoBanner from './components/DemoBanner';
+import { DEMO_MODE, DEMO_SESSION_TOKEN } from './lib/demo';
 import "./globals.css";
 
 const geistSans = Geist({
@@ -39,7 +41,10 @@ export default async function RootLayout({
   let username = '';
   if (!isPublicPath) {
     const cookieStore = await cookies();
-    const token = cookieStore.get('session')?.value;
+    // In demo mode fall back to the seeded token. Middleware normally supplies it,
+    // but this closes the gap on a request that reached the layout without one —
+    // a redirect to /login would be a dead end, since /login bounces back here.
+    const token = cookieStore.get('session')?.value ?? (DEMO_MODE ? DEMO_SESSION_TOKEN : undefined);
     const user = token ? validateSession(token) : null;
 
     if (!user) {
@@ -56,6 +61,7 @@ export default async function RootLayout({
             <>
               <Sidebar username={username} />
               <div style={{ marginLeft: 224 }}>
+                {DEMO_MODE && <DemoBanner />}
                 {children}
               </div>
             </>

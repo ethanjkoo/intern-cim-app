@@ -16,6 +16,8 @@ import { getDb, checkQuota, incrementQuota, decrementQuota } from '../lib/db';
 import { getSessionUser } from '../lib/auth';
 import { getZohoAccessToken } from '../lib/zoho';
 import { uploadToZFS } from '../lib/zohoUpload';
+import { DEMO_MODE, DEMO_CRM_USER, DEMO_FROM_EMAIL, demoLatency } from '../lib/demo';
+import { recordDemoSend } from '../lib/demoMail';
 
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
 const ZOHO_FROM_NAME = process.env.ZOHO_FROM_NAME || 'Ardent Advisory Group';
@@ -68,6 +70,20 @@ async function sendZohoMail(params: {
 export async function GET(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   try {
+    // Demo mode reports a healthy connection so the UI drops its "not connected"
+    // banner. No credentials exist and none are needed — nothing here calls Zoho.
+    if (DEMO_MODE) {
+      const { count } = checkQuota(getDb());
+      return NextResponse.json({
+        connected: true,
+        message: 'Demo mode — simulated Zoho connection, no email is sent',
+        fromEmail: DEMO_FROM_EMAIL,
+        user: DEMO_CRM_USER,
+        quotaToday: count,
+        scopes: 'demo',
+      });
+    }
+
     if (!process.env.ZOHO_CLIENT_ID || !process.env.ZOHO_CLIENT_SECRET || !process.env.ZOHO_REFRESH_TOKEN || !ZOHO_FROM_EMAIL) {
       return NextResponse.json({
         connected: false,
@@ -138,7 +154,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    if (!zohoRecordId || !zohoModule) {
+    // Demo buyers imported from a spreadsheet have no CRM record, and in demo mode
+    // there is no CRM to link them to — so this requirement is dropped there.
+    if (!DEMO_MODE && (!zohoRecordId || !zohoModule)) {
       return NextResponse.json(
         { error: 'Missing zohoRecordId or zohoModule — buyer must be linked to a CRM record' },
         { status: 400 }
@@ -155,6 +173,27 @@ export async function POST(req: NextRequest) {
     })();
     if (quota.exceeded) {
       return NextResponse.json({ error: 'Daily email quota of 100 reached — try again tomorrow' }, { status: 429 });
+    }
+
+    // Demo mode stops here: the quota slot is spent and the send is journalled, but
+    // no token is fetched, no file is uploaded and no mail leaves. The guard sits
+    // above getZohoAccessToken() so a demo deployment cannot send even by accident.
+    if (DEMO_MODE) {
+      await demoLatency();
+      if (dealId && buyer?.id) {
+        const deal = db.prepare('SELECT name FROM deals WHERE id = ?').get(dealId) as { name: string } | undefined;
+        recordDemoSend(db, {
+          dealId: Number(dealId),
+          buyerId: Number(buyer.id),
+          buyerEmail: buyer.email,
+          buyerName: buyer.name,
+          dealName: deal?.name ?? '',
+          emailType,
+          subject,
+          body: emailBody,
+        });
+      }
+      return NextResponse.json({ success: true, message: `${emailType} email sent to ${buyer.name} (simulated)` });
     }
 
     // fresh=true → new inbox thread (resend). Otherwise thread into the latest inbound reply.

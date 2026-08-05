@@ -7,9 +7,16 @@ import { getDb } from '../../../lib/db';
 import { getSessionUser } from '../../../lib/auth';
 import { getZohoAccessToken } from '../../../lib/zoho';
 import { classifyEmailDebug, subjectMatchesDeal, MIN_SCORE } from '../../../lib/emailClassifier';
+import { DEMO_MODE } from '../../../lib/demo';
 
 export async function GET(req: NextRequest) {
   if (!getSessionUser(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  // This route only ever proxies raw Zoho responses, so it has nothing to show in
+  // demo mode. 404 rather than let it reach getZohoAccessToken(), which it calls
+  // without a try/catch and would surface as an unhandled 500.
+  if (DEMO_MODE) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
   const { searchParams } = new URL(req.url);
   const buyerId = searchParams.get('buyerId');
 

@@ -12,6 +12,8 @@ import { getZohoAccessToken } from '../../../lib/zoho';
 import { uploadBase64ToZFS } from '../../../lib/zohoUpload';
 import { defaultTemplates, defaultCompany, type Templates, type Company } from '../../../lib/defaultSettings';
 import { logActivity } from '../../../lib/activityLogger';
+import { DEMO_MODE, demoLatency } from '../../../lib/demo';
+import { recordDemoSend } from '../../../lib/demoMail';
 
 const ZOHO_FROM_EMAIL = process.env.ZOHO_FROM_EMAIL;
 const ZOHO_FROM_NAME = process.env.ZOHO_FROM_NAME || 'Ardent Advisory Group';
@@ -41,7 +43,9 @@ export async function POST(req: NextRequest) {
       id: number; name: string; email: string; zoho_record_id: string; zoho_module: string;
     } | undefined;
 
-    if (!buyer?.zoho_record_id) {
+    // Outside demo mode a buyer must be linked to a CRM record to be replied to;
+    // in demo mode there is no CRM, so existing is enough.
+    if (!buyer || (!DEMO_MODE && !buyer.zoho_record_id)) {
       return NextResponse.json({ error: 'Buyer not found or not linked to CRM' }, { status: 404 });
     }
 
@@ -64,14 +68,37 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Daily email quota reached — try again tomorrow' }, { status: 429 });
     }
 
-    const accessToken = await getZohoAccessToken();
-
     const subject = customSubject || (redlineEmail.subject.startsWith('Re:')
       ? redlineEmail.subject
       : `Re: ${redlineEmail.subject}`);
 
     const templateKey = decision === 'accept' ? 'redline_accept' : 'redline_decline';
     const body = customBody || applyPlaceholders(templates[templateKey].body, buyer.name, signature);
+
+    // Demo mode: journal the reply and apply the same status change, but never
+    // fetch a token, upload an attachment, or call Zoho.
+    if (DEMO_MODE) {
+      await demoLatency();
+      db.transaction(() => {
+        recordDemoSend(db, {
+          dealId: Number(dealId),
+          buyerId: Number(buyerId),
+          buyerEmail: buyer.email,
+          buyerName: buyer.name,
+          dealName: '',
+          emailType: `redline_${decision}`,
+          subject,
+          body,
+        });
+        if (decision === 'accept') {
+          db.prepare("UPDATE buyers SET nda_status = 'nda_signed' WHERE id = ?").run(buyerId);
+        }
+        logActivity(db, dealId, buyerId, decision === 'accept' ? 'nda_redline_accepted' : 'nda_redline_declined', buyer.email);
+      })();
+      return NextResponse.json({ success: true });
+    }
+
+    const accessToken = await getZohoAccessToken();
 
     let attachmentIds: string[] = [];
     if (fileBase64 && fileName) {

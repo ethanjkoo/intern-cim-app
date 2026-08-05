@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/app/lib/auth';
 import { getZohoAccessToken } from '@/app/lib/zoho';
+import { DEMO_MODE, demoContactPage } from '@/app/lib/demo';
 
 export type ZohoContact = {
   id: string;
@@ -32,6 +33,12 @@ export async function GET(req: NextRequest) {
     const industry = searchParams.get('industry') || '';
     const page     = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const perPage  = Math.min(200, Math.max(1, parseInt(searchParams.get('per_page') || '50', 10)));
+
+    // Demo mode serves a fixture directory through the same filter/paginate
+    // contract, so the CRM picker and /contacts behave identically without a CRM.
+    if (DEMO_MODE) {
+      return NextResponse.json(demoContactPage({ search, industry, page, perPage }));
+    }
 
     const accessToken = await getZohoAccessToken();
 

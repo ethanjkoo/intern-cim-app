@@ -1,5 +1,14 @@
 # Ardent CIM App
 
+**Try it in one command.** No sign-up, no credentials, no Zoho account:
+
+```bash
+npm install && npm run demo     # http://localhost:3000, seeded and logged in
+```
+
+That drops you straight into a pre-populated workspace. See [Demo mode](#demo-mode)
+for what is real and what is simulated.
+
 An internal deal-pipeline tool for a mergers & acquisitions advisory firm. It tracks
 the process of marketing a company for sale: building a list of prospective buyers,
 sending them documents at the right stage, and tracking each buyer's progress on a
@@ -10,10 +19,10 @@ kanban board where incoming email replies are classified automatically.
 When an M&A advisor sells a company, they market it confidentially to a curated list
 of potential buyers. Each buyer moves through a gated sequence:
 
-1. **Teaser** — a short, anonymized summary of the company, sent to gauge interest.
-2. **NDA** — the buyer must sign before seeing details. Buyers often reply with
+1. **Teaser**: a short, anonymized summary of the company, sent to gauge interest.
+2. **NDA**: the buyer must sign before seeing details. Buyers often reply with
    *redlines* (proposed edits) rather than a clean signature.
-3. **CIM** (confidential information memorandum) — the full company profile, sent
+3. **CIM** (confidential information memorandum): the full company profile, sent
    only once the NDA is signed.
 
 Advisors normally track this by hand across spreadsheets and email threads. This app
@@ -33,11 +42,53 @@ The app supports three modes per deal: *automatic* (the app sends the emails),
 | Language | TypeScript 5, `strict: true` |
 | Runtime | Node 20 (see `.nvmrc`) |
 | Database | SQLite via better-sqlite3 12 (synchronous, WAL mode) |
-| External API | Zoho CRM v8 — OAuth refresh, send mail, contacts, file upload |
+| External API | Zoho CRM v8: OAuth refresh, send mail, contacts, file upload |
 | Auth | Cookie sessions, bcryptjs password hashing |
 | Spreadsheet import | SheetJS (`xlsx`) |
 | Styling | Inline style objects from a shared palette, plus a global stylesheet |
 | Tests | Custom `tsx` harnesses in `bin/` |
+
+## Demo mode
+
+The app normally needs a Zoho CRM account to do anything interesting. Demo mode removes
+that requirement so the whole product can be run (or hosted) with nothing configured:
+
+```bash
+npm install
+npm run demo         # http://localhost:3000, seeded, no .env needed
+```
+
+**What is real.** Everything except the CRM. The email classifier, the streaming sync
+engine, the kanban bucket derivation, the multi-axis buyer state, cookie sessions, the
+SQLite schema and every API route are the same code the real deployment runs. Clicking
+"Sync Replies" runs the genuine classifier over canned replies and moves cards according
+to what it decides.
+
+**What is simulated.** Every call that would reach Zoho:
+
+| Real app | Demo mode |
+|---|---|
+| CRM contact directory | 120 fictional contacts served through the same filter/paginate contract |
+| Sending teaser/NDA/CIM | Recorded to the email ledger and the daily quota; nothing is transmitted |
+| Inbound replies | Canned replies in `mock_inbound_emails`, read by the sync engine's existing test path |
+| Redline accept/decline | Journalled and applied locally |
+
+Sending a teaser also queues a reply for that buyer, so send → sync → watch the card move
+works end to end.
+
+**Guardrails.** The demo guards sit above `getZohoAccessToken()`, so no code path in demo
+mode can reach Zoho, and the demo deployment has no `ZOHO_*` credentials to send with
+even if one were missed. All seeded names, companies and emails are invented; there is
+no client data in this repository.
+
+**Hosting it.** A deployment is stateless by design: SQLite lives in `/tmp`, so each
+serverless instance seeds its own copy on cold start and the demo repairs itself after
+visitors click around. Two consequences worth knowing: concurrent visitors may land on
+different instances and see slightly different state, and a "Reset demo data" button in
+the banner rebuilds the dataset on demand. Sessions survive this because the seeder
+inserts a fixed session token rather than a random one.
+
+See `.env.demo.example` for the deployment variables.
 
 ## Running it locally
 
@@ -62,14 +113,16 @@ user. That seeding happens only while the users table is empty. If `ADMIN_PASSWO
 unset, a hardcoded development password is used and printed to the server console on
 that first boot; set `ADMIN_PASSWORD` for any non-local use.
 
-Without Zoho credentials the app still runs — the dashboard, wizard, kanban board and
-classifier all work — but sending mail and syncing replies will fail. `npm run seed:deal`
-loads a sample deal, and `npx tsx bin/seed-mock-sync.ts` seeds a deal with canned inbound
-emails so the reply-sync flow can be exercised without Zoho.
+Without Zoho credentials the app still runs (the dashboard, wizard, kanban board and
+classifier all work), but sending mail and syncing replies will fail. Use `npm run demo`
+above to get a fully working, fully seeded instance instead. For seeding an ordinary
+development database, `npm run seed:deal` loads a sample deal and
+`npx tsx bin/seed-mock-sync.ts` seeds a deal with canned inbound emails.
 
 Other scripts:
 
 ```bash
+npm run demo              # seeded, credential-free instance
 npm run build             # production build
 npm run lint              # eslint
 npx tsc --noEmit          # typecheck
@@ -97,7 +150,7 @@ Roughly 8,100 lines of TypeScript under `app/`.
 **Email classifier.** A dependency-free text classifier decides, from the raw body of
 a reply, whether a buyer signed the NDA, sent redlines, or declined
 (`app/lib/emailClassifier.ts`). It scores weighted regex rules per category against a
-minimum-confidence threshold, and runs two passes — the fresh reply text first, then
+minimum-confidence threshold, and runs two passes: the fresh reply text first, then
 the full quoted thread, which can only promote a result to `nda_signed`. Replies are
 matched to a deal by requiring the deal name as whole words in the subject, which works
 because the app never rewrites subject lines and relies on normal email threading.
@@ -120,7 +173,7 @@ re-running a sync never double-counts.
 fields, because a real buyer occupies several of those positions at once. `nda_status`
 escalates monotonically through a rank table during sync, so a late-arriving stale
 email can never walk a buyer backwards, and `pinned` marks a buyer the user placed by
-hand — sync is required to leave those rows alone. The valid values live in one module
+hand; sync is required to leave those rows alone. The valid values live in one module
 (`app/lib/buyerStatus.ts`) that both the client-side types and the server-side request
 validation derive from. The kanban columns are derived from these fields at render time
 rather than stored.
@@ -137,6 +190,10 @@ the root layout.
 ## About this repository
 
 This is a real internal tool, so what's published here is a snapshot of the source. It
-contains no credentials, customer data, or database file — those are excluded from
-version control. It's shared to show the architecture and code, not as a deployable
-package.
+contains no credentials, customer data, or database file; those are excluded from
+version control, and the demo dataset is generated at runtime from invented fixtures in
+`app/lib/demoSeed.ts`.
+
+Running it against a live Zoho CRM needs the credentials described above. Running it as
+a self-contained demo needs nothing: `npm run demo`, or deploy it with the variables in
+`.env.demo.example`.

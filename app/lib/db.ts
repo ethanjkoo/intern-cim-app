@@ -1,21 +1,29 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
+import { DEMO_MODE } from './demo';
+import { seedDemoData } from './demoSeed';
 
-const DB_PATH = path.join(process.cwd(), 'data', 'ardent.db');
+// DB_PATH lets a deployment relocate the database — the demo on Vercel points it at
+// /tmp, the only writable path in a Lambda. Unset it and nothing changes.
+const DB_PATH = process.env.DB_PATH || path.join(process.cwd(), 'data', 'ardent.db');
 
 let db: Database.Database;
 
 export function getDb(): Database.Database {
   if (!db) {
-    const dir = path.join(process.cwd(), 'data');
+    const dir = path.dirname(DB_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    
+
     db = new Database(DB_PATH);
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
     db.pragma('foreign_keys = ON');
     initializeSchema(db);
+
+    // In demo mode the database is ephemeral (/tmp, per instance), so every cold
+    // start lands here with an empty file and re-seeds itself.
+    if (DEMO_MODE) seedDemoData(db);
   }
   return db;
 }

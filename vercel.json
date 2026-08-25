@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "build": {
+    "env": {
+      "DEMO_MODE": "1",
+      "DB_PATH": "/tmp/ardent-demo.db"
+    }
+  },
+  "env": {
+    "DEMO_MODE": "1",
+    "DB_PATH": "/tmp/ardent-demo.db"
+  }
+}

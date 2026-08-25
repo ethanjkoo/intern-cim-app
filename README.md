@@ -88,7 +88,11 @@ different instances and see slightly different state, and a "Reset demo data" bu
 the banner rebuilds the dataset on demand. Sessions survive this because the seeder
 inserts a fixed session token rather than a random one.
 
-See `.env.demo.example` for the deployment variables.
+`vercel.json` pins the two variables a demo deployment needs (`DEMO_MODE=1` and
+`DB_PATH=/tmp/ardent-demo.db`), so deploying this repo to Vercel needs no configuration.
+Neither value is a secret. No `ZOHO_*` credentials are set, and demo mode never reaches
+Zoho anyway. `ADMIN_PASSWORD` is not needed either: the demo seeder creates its own user,
+so the default-credentials path never runs. See `.env.demo.example` for the same list.
 
 ## Running it locally
 

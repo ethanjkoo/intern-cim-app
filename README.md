@@ -85,8 +85,8 @@ no client data in this repository.
 **Hosting it.** A deployment is stateless by design: SQLite lives in `/tmp`, so each
 serverless instance seeds its own copy on cold start and the demo repairs itself after
 visitors click around. Two consequences worth knowing: concurrent visitors may land on
-different instances and see slightly different state, and a "Reset demo data" button in
-the banner rebuilds the dataset on demand. Sessions survive this because the seeder
+different instances and see slightly different state, and a "Reset demo data" control in
+the sidebar rebuilds the dataset on demand. Sessions survive this because the seeder
 inserts a fixed session token rather than a random one.
 
 `vercel.json` pins the two variables a demo deployment needs (`DEMO_MODE=1` and

@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { navGuard } from '../lib/navGuard';
+import DemoReset from './DemoReset';
 
 const NAV_ITEMS = [
   { label: 'Deals',        href: '/' },
@@ -12,7 +13,7 @@ const NAV_ITEMS = [
   { label: 'Settings',     href: '/settings' },
 ];
 
-export default function Sidebar({ username = '' }: { username?: string }) {
+export default function Sidebar({ username = '', demoMode = false }: { username?: string; demoMode?: boolean }) {
   const pathname = usePathname();
 
   const handleLogout = async () => {
@@ -98,6 +99,8 @@ export default function Sidebar({ username = '' }: { username?: string }) {
             Sign out
           </button>
         </div>
+
+        {demoMode && <DemoReset />}
       </div>
     </aside>
   );

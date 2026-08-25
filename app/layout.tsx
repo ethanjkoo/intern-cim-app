@@ -5,7 +5,6 @@ import { redirect } from 'next/navigation';
 import { TemplatesProvider } from './context/TemplatesContext';
 import { validateSession, seedAdminUser } from './lib/auth';
 import Sidebar from './components/Sidebar';
-import DemoBanner from './components/DemoBanner';
 import { DEMO_MODE, DEMO_SESSION_TOKEN } from './lib/demo';
 import "./globals.css";
 
@@ -59,9 +58,8 @@ export default async function RootLayout({
         <TemplatesProvider>
           {isPublicPath ? children : (
             <>
-              <Sidebar username={username} />
+              <Sidebar username={username} demoMode={DEMO_MODE} />
               <div style={{ marginLeft: 224 }}>
-                {DEMO_MODE && <DemoBanner />}
                 {children}
               </div>
             </>

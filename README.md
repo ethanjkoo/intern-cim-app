@@ -1,13 +1,14 @@
 # Ardent CIM App
 
-**Try it in one command.** No sign-up, no credentials, no Zoho account:
+**[Live demo](https://intern-cim-app.vercel.app)**, no sign-up and no credentials. The
+link opens a pre-populated workspace with five deals and sixty buyers already in flight.
+Or run the same thing locally:
 
 ```bash
 npm install && npm run demo     # http://localhost:3000, seeded and logged in
 ```
 
-That drops you straight into a pre-populated workspace. See [Demo mode](#demo-mode)
-for what is real and what is simulated.
+See [Demo mode](#demo-mode) for what is real and what is simulated.
 
 An internal deal-pipeline tool for a mergers & acquisitions advisory firm. It tracks
 the process of marketing a company for sale: building a list of prospective buyers,

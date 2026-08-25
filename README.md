@@ -1,8 +1,13 @@
 # Ardent CIM App
 
-**[Live demo →](https://REPLACE-ME.vercel.app)** — no sign-up, no credentials; the link
-drops you straight into a pre-populated workspace. See [Demo mode](#demo-mode) for what
-is real and what is simulated.
+**Try it in one command** — no sign-up, no credentials, no Zoho account:
+
+```bash
+npm install && npm run demo     # http://localhost:3000, seeded and logged in
+```
+
+That drops you straight into a pre-populated workspace. See [Demo mode](#demo-mode)
+for what is real and what is simulated.
 
 An internal deal-pipeline tool for a mergers & acquisitions advisory firm. It tracks
 the process of marketing a company for sale: building a list of prospective buyers,
@@ -76,7 +81,7 @@ mode can reach Zoho, and the demo deployment has no `ZOHO_*` credentials to send
 even if one were missed. All seeded names, companies and emails are invented — there is
 no client data in this repository.
 
-**Hosted demo.** The deployment is stateless by design: SQLite lives in `/tmp`, so each
+**Hosting it.** A deployment is stateless by design: SQLite lives in `/tmp`, so each
 serverless instance seeds its own copy on cold start and the demo repairs itself after
 visitors click around. Two consequences worth knowing — concurrent visitors may land on
 different instances and see slightly different state, and a "Reset demo data" button in

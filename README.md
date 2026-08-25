@@ -38,7 +38,7 @@ The app supports three modes per deal: *automatic* (the app sends the emails),
 
 | Layer | Technology |
 |---|---|
-| Framework | Next.js 15.3.1 (App Router), React 19 |
+| Framework | Next.js 15.5 (App Router), React 19 |
 | Language | TypeScript 5, `strict: true` |
 | Runtime | Node 20 (see `.nvmrc`) |
 | Database | SQLite via better-sqlite3 12 (synchronous, WAL mode) |

@@ -1,19 +1,28 @@
 # Ardent CIM App
 
-**[Live demo](https://intern-cim-app.vercel.app)**, no sign-up and no credentials. The
-link opens a pre-populated workspace with five deals and sixty buyers already in flight.
-Or run the same thing locally:
-
-```bash
-npm install && npm run demo     # http://localhost:3000, seeded and logged in
-```
-
-See [Demo mode](#demo-mode) for what is real and what is simulated.
-
 An internal deal-pipeline tool for a mergers & acquisitions advisory firm. It tracks
 the process of marketing a company for sale: building a list of prospective buyers,
 sending them documents at the right stage, and tracking each buyer's progress on a
 kanban board where incoming email replies are classified automatically.
+
+## Try it
+
+### → [intern-cim-app.vercel.app](https://intern-cim-app.vercel.app)
+
+That is the real app, deployed and running. No sign-up, no credentials, nothing to
+install — the link drops you straight into a pre-populated workspace with five deals and
+sixty buyers already in flight. Open a deal, send a teaser, hit "Sync Replies", and watch
+the classifier move buyer cards across the board.
+
+It runs in **demo mode**: every feature works, but the Zoho CRM integration is simulated,
+so no email ever leaves the app and all the names and companies are invented. The
+[Demo mode](#demo-mode) section below spells out exactly what is real and what is faked.
+
+To run the same thing on your own machine instead:
+
+```bash
+npm install && npm run demo     # http://localhost:3000, seeded and logged in
+```
 
 ## The problem
 
@@ -51,13 +60,11 @@ The app supports three modes per deal: *automatic* (the app sends the emails),
 
 ## Demo mode
 
-The app normally needs a Zoho CRM account to do anything interesting. Demo mode removes
-that requirement so the whole product can be run (or hosted) with nothing configured:
+This is what the [live demo](https://intern-cim-app.vercel.app) above is running, and
+what `npm run demo` gives you locally.
 
-```bash
-npm install
-npm run demo         # http://localhost:3000, seeded, no .env needed
-```
+The app normally needs a Zoho CRM account to do anything interesting. Demo mode removes
+that requirement so the whole product can be run, or hosted, with nothing configured.
 
 **What is real.** Everything except the CRM. The email classifier, the streaming sync
 engine, the kanban bucket derivation, the multi-axis buyer state, cookie sessions, the
